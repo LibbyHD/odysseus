@@ -106,6 +106,12 @@ def _image_to_dict(img: GalleryImage, session_name: str = None) -> Dict[str, Any
         "tags": img.tags or "",
         "ai_tags": img.ai_tags or "",
         "user_tags": img.tags or "",
+        # LibbyHD: OCR text, external source provenance, semantic-search status
+        "ocr_text": getattr(img, "ocr_text", None) or "",
+        "source": getattr(img, "source", None) or (img.model if img.model in ("google_photos", "google_takeout", "immich", "google_drive") else ("local" if img.model == "imported" else "generated")),
+        "external_id": getattr(img, "external_id", None),
+        "external_url": getattr(img, "external_url", None),
+        "has_embedding": bool(getattr(img, "search_embedding", None)),
         "session_id": img.session_id,
         "session_name": session_name,
         "album_id": img.album_id,

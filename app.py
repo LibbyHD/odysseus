@@ -200,6 +200,13 @@ _TIMEOUT_EXEMPT_PREFIXES = (
     "/api/image",           # diffusion proxies (inpaint/harmonize/upscale/etc.) — own 120s httpx timeout
     "/api/editor",          # editor agent/bridge: generative steps can take 30-110s (SAM + local diffusion)
     "/api/memory/audit",    # retains own 120s LLM inactivity timeout
+    # LibbyHD gallery integrations: long-running imports and indexing
+    "/api/gallery/takeout",        # large Takeout zip / folder imports
+    "/api/gallery/google-photos",  # batch Picker downloads
+    "/api/gallery/drive",          # Drive imports/uploads
+    "/api/gallery/immich",         # Immich batch imports
+    "/api/gallery/ocr-batch",      # local OCR indexing
+    "/api/gallery/reindex-search", # semantic embedding reindex
 )
 
 
@@ -314,7 +321,9 @@ if AUTH_ENABLED:
         "/api/version",
         "/login",
     }
-    AUTH_EXEMPT_PREFIXES = ["/static"]
+    # LibbyHD: gallery share links are token-gated by their own handler
+    # (routes/gallery_media_routes.py), optionally password-protected.
+    AUTH_EXEMPT_PREFIXES = ["/static", "/share/gallery", "/api/share/gallery"]
     # Dynamic paths whose own handler proves identity via a path-embedded
     # secret instead of the session/bearer auth. The route handler at
     # routes/task_routes.py validates the per-task `webhook_token` itself
@@ -871,6 +880,12 @@ app.include_router(document_router)
 # Signatures (reusable image stamps)
 from routes.signature_routes import setup_signature_routes
 app.include_router(setup_signature_routes())
+
+# LibbyHD: gallery cloud integrations (Google Photos Picker, Takeout, Immich,
+# Drive), OCR/semantic search and share links. Registered BEFORE the gallery
+# routes so /api/gallery/shares etc. aren't shadowed by /api/gallery/{image_id}.
+from routes.gallery_media_routes import setup_gallery_media_routes
+app.include_router(setup_gallery_media_routes())
 
 # Gallery (image library)
 from routes.gallery.gallery_routes import setup_gallery_routes

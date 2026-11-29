@@ -911,11 +911,12 @@ def setup_gallery_routes() -> APIRouter:
             original_name = file.filename.rsplit(".", 1)[0] if "." in file.filename else file.filename
 
             img_id = str(uuid.uuid4())
-            db.add(GalleryImage(
+            new_img = GalleryImage(
                 id=img_id,
                 filename=filename,
                 prompt=original_name,
                 model="imported",
+                source="local",
                 owner=user,
                 file_hash=file_hash,
                 file_size=len(content),
@@ -927,7 +928,20 @@ def setup_gallery_routes() -> APIRouter:
                 gps_lat=exif.get("gps_lat"),
                 gps_lng=exif.get("gps_lng"),
                 album_id=album_id,
-            ))
+            )
+            # LibbyHD: optional local OCR + semantic search embedding
+            if not is_video and str(form.get("run_ocr", "false")).lower() == "true":
+                try:
+                    from services.google_media import extract_ocr_text
+                    new_img.ocr_text = extract_ocr_text(content)
+                except Exception:
+                    pass
+            try:
+                from services.google_media import update_image_search_embedding
+                update_image_search_embedding(new_img)
+            except Exception:
+                pass
+            db.add(new_img)
             db.commit()
             resp = {"ok": True, "filename": filename, "id": img_id}
             if exif.get("exif_error"):
@@ -1180,8 +1194,10 @@ def setup_gallery_routes() -> APIRouter:
     async def gallery_library(
         request: Request,
         search: Optional[str] = Query(None),
+        search_mode: str = Query("hybrid"),
         tag: Optional[str] = Query(None),
         model: Optional[str] = Query(None),
+        source: Optional[str] = Query(None),
         album: Optional[str] = Query(None),
         favorites: bool = Query(False),
         sort: str = Query("recent"),
@@ -1213,6 +1229,13 @@ def setup_gallery_routes() -> APIRouter:
             model_rows = model_q.distinct().all()
             all_models = sorted([m for (m,) in model_rows if m])
 
+            # LibbyHD: distinct sources (local / google_photos / takeout / immich / drive)
+            source_q = db.query(GalleryImage.source).filter(
+                GalleryImage.is_active == True, GalleryImage.source != None
+            )
+            source_q = _owner_filter(source_q, user)
+            all_sources = sorted([s for (s,) in source_q.distinct().all() if s])
+
             # Base query with left join to sessions for session_name
             q = (
                 db.query(GalleryImage, DbSession.name)
@@ -1220,19 +1243,6 @@ def setup_gallery_routes() -> APIRouter:
                 .filter(GalleryImage.is_active == True)
             )
             q = _owner_filter(q, user)
-
-            # Per-term AND search: a single `%foo bar%` LIKE only matched the
-            # exact phrase, so "red car" missed "a car that is red".
-            # LIKE wildcards are escaped per token.
-            if search:
-                from sqlalchemy import or_
-                for tok in search.split():
-                    term = f"%{escape_like_pattern(tok)}%"
-                    q = q.filter(or_(
-                        GalleryImage.prompt.ilike(term, escape="\\"),
-                        GalleryImage.tags.ilike(term, escape="\\"),
-                        GalleryImage.ai_tags.ilike(term, escape="\\"),
-                    ))
 
             # Tag filter. The UI stacks multiple tag pills by passing them
             # comma-separated — each tag adds a separate AND-filter so the
@@ -1249,17 +1259,74 @@ def setup_gallery_routes() -> APIRouter:
                         GalleryImage.ai_tags.ilike(safe_tag, escape="\\"),
                     ))
 
-            # Model filter
+            # Model / Source / Album / Favorites filters
             if model:
                 q = q.filter(GalleryImage.model == model)
-
-            # Album filter
+            if source:
+                q = q.filter(GalleryImage.source == source)
             if album:
                 q = q.filter(GalleryImage.album_id == album)
-
-            # Favorites filter
             if favorites:
                 q = q.filter(GalleryImage.favorite == True)
+
+            # Search. Keyword part: per-term AND (a single `%foo bar%` LIKE only
+            # matched the exact phrase), LIKE wildcards escaped per token, now
+            # also over OCR text, camera and source. LibbyHD: "hybrid"/"semantic"
+            # modes add vector similarity over each image's search embedding.
+            mode = (search_mode or "hybrid").strip().lower()
+            if search and search.strip():
+                from sqlalchemy import or_, and_
+                kw_parts = []
+                for tok in search.split():
+                    term = f"%{escape_like_pattern(tok)}%"
+                    kw_parts.append(or_(
+                        GalleryImage.prompt.ilike(term, escape="\\"),
+                        GalleryImage.tags.ilike(term, escape="\\"),
+                        GalleryImage.ai_tags.ilike(term, escape="\\"),
+                        GalleryImage.ocr_text.ilike(term, escape="\\"),
+                        GalleryImage.camera_make.ilike(term, escape="\\"),
+                        GalleryImage.camera_model.ilike(term, escape="\\"),
+                        GalleryImage.source.ilike(term, escape="\\"),
+                    ))
+                kw_filter = and_(*kw_parts)
+                if mode == "keyword":
+                    q = q.filter(kw_filter)
+                else:
+                    from services.google_media import semantic_rank_images
+                    cand_rows = q.all()
+                    semantic_scores = semantic_rank_images(
+                        search.strip(), [img for img, _ in cand_rows], min_score=0.24
+                    )
+                    kw_ids = set()
+                    if mode == "hybrid":
+                        kw_ids = {r[0] for r in q.filter(kw_filter).with_entities(GalleryImage.id).all()}
+                    matched_ids = kw_ids | set(semantic_scores.keys())
+                    scored_rows = []
+                    for img, sname in cand_rows:
+                        if img.id not in matched_ids:
+                            continue
+                        score = semantic_scores.get(img.id, 0.0) + (1.0 if img.id in kw_ids else 0.0)
+                        scored_rows.append((score, img, sname))
+                    scored_rows.sort(
+                        key=lambda x: (x[0], x[1].created_at.timestamp() if x[1].created_at else 0),
+                        reverse=True,
+                    )
+                    items = []
+                    for _sc, img, sname in scored_rows[offset:offset + limit]:
+                        d = _image_to_dict(img, sname)
+                        if img.id in semantic_scores:
+                            d["search_score"] = round(semantic_scores[img.id], 3)
+                        items.append(d)
+                    return {
+                        "items": items,
+                        "total": len(scored_rows),
+                        "total_tagged": sum(1 for _, img, _ in scored_rows if img.ai_tags),
+                        "total_ocr": sum(1 for _, img, _ in scored_rows if getattr(img, "ocr_text", None)),
+                        "total_embedded": sum(1 for _, img, _ in scored_rows if getattr(img, "search_embedding", None)),
+                        "tags": sorted(all_tags),
+                        "models": all_models,
+                        "sources": all_sources,
+                    }
 
             # Total before pagination
             total = q.count()
@@ -1267,6 +1334,12 @@ def setup_gallery_routes() -> APIRouter:
             # in the AI-tagging settings header.
             total_tagged = q.filter(
                 GalleryImage.ai_tags.isnot(None), GalleryImage.ai_tags != ""
+            ).count()
+            total_ocr = q.filter(
+                GalleryImage.ocr_text.isnot(None), GalleryImage.ocr_text != ""
+            ).count()
+            total_embedded = q.filter(
+                GalleryImage.search_embedding.isnot(None), GalleryImage.search_embedding != ""
             ).count()
 
             # Sorting
@@ -1308,8 +1381,11 @@ def setup_gallery_routes() -> APIRouter:
                 "items": items,
                 "total": total,
                 "total_tagged": total_tagged,
+                "total_ocr": total_ocr,
+                "total_embedded": total_embedded,
                 "tags": sorted(all_tags),
                 "models": all_models,
+                "sources": all_sources,
             }
         except Exception:
             logger.exception("Failed to fetch gallery library")

@@ -410,6 +410,13 @@ class GalleryImage(TimestampMixin, Base):
     # File integrity
     file_hash  = Column(String(64), nullable=True, index=True)  # SHA-256
 
+    # LibbyHD: OCR, external source provenance & semantic search
+    ocr_text         = Column(Text, nullable=True, default="")       # Local OCR extracted text
+    source           = Column(String, nullable=True, default="local", index=True)  # local | generated | google_photos | google_takeout | immich | google_drive
+    external_id      = Column(String, nullable=True, index=True)     # Upstream asset/file ID for dedup
+    external_url     = Column(Text, nullable=True)                   # Upstream webViewLink / Immich link
+    search_embedding = Column(Text, nullable=True)                   # JSON float list for semantic gallery search
+
     # EXIF / photo metadata
     taken_at       = Column(DateTime, nullable=True, index=True)  # EXIF DateTimeOriginal
     camera_make    = Column(String, nullable=True)
@@ -427,6 +434,44 @@ class GalleryImage(TimestampMixin, Base):
         Index('ix_gallery_images_tags', 'tags'),
         Index('ix_gallery_images_model', 'model'),
         Index('ix_gallery_images_active', 'is_active', 'created_at'),
+    )
+
+
+class GalleryShare(TimestampMixin, Base):
+    """LibbyHD: public or password-protected share link for gallery photo(s) or an album."""
+    __tablename__ = "gallery_shares"
+
+    id             = Column(String, primary_key=True, index=True)
+    token          = Column(String(96), nullable=False, unique=True, index=True)
+    owner          = Column(String, nullable=False, index=True)
+    title          = Column(String, nullable=False, default="Shared Photos")
+    description    = Column(Text, nullable=True, default="")
+    share_type     = Column(String, nullable=False, default="selection")  # image | album | selection
+    album_id       = Column(String, ForeignKey("gallery_albums.id", ondelete="SET NULL"), nullable=True)
+    image_ids      = Column(Text, nullable=True, default="[]")  # JSON list of GalleryImage.id
+    password_hash  = Column(String, nullable=True)              # Optional bcrypt hash
+    allow_download = Column(Boolean, default=True, nullable=False)
+    expires_at     = Column(DateTime, nullable=True)
+    view_count     = Column(Integer, default=0, nullable=False)
+    is_active      = Column(Boolean, default=True, nullable=False)
+
+
+class GoogleMediaConnection(TimestampMixin, Base):
+    """LibbyHD: per-user encrypted credentials for Google Photos Picker / Drive / Immich."""
+    __tablename__ = "google_media_connections"
+
+    id               = Column(String, primary_key=True, index=True)
+    owner            = Column(String, nullable=False, index=True)
+    provider         = Column(String, nullable=False, index=True)  # google | immich
+    account_email    = Column(String, nullable=True)
+    access_token     = Column(EncryptedText, nullable=True)
+    refresh_token    = Column(EncryptedText, nullable=True)
+    token_expires_at = Column(DateTime, nullable=True)
+    scopes           = Column(Text, nullable=True, default="")
+    config_json      = Column(EncryptedText, nullable=True)        # JSON: client_id/secret overrides, immich base_url/api_key, etc.
+
+    __table_args__ = (
+        Index('ix_google_media_owner_provider', 'owner', 'provider', unique=True),
     )
 
 
@@ -1987,6 +2032,40 @@ def _migrate_add_gallery_caption_column():
             pass
 
 
+def _migrate_add_gallery_media_columns():
+    """LibbyHD: add OCR, source provenance, and semantic embedding columns to gallery_images."""
+    import sqlite3
+    db_path = DATABASE_URL.replace("sqlite:///", "")
+    if not os.path.exists(db_path):
+        return
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path)
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(gallery_images)").fetchall()]
+        added = []
+        if columns:
+            for col_name, col_def in (
+                ("ocr_text", "TEXT DEFAULT ''"),
+                ("source", "TEXT DEFAULT 'local'"),
+                ("external_id", "TEXT"),
+                ("external_url", "TEXT"),
+                ("search_embedding", "TEXT"),
+            ):
+                if col_name not in columns:
+                    conn.execute(f"ALTER TABLE gallery_images ADD COLUMN {col_name} {col_def}")
+                    added.append(col_name)
+            if added:
+                conn.commit()
+                logging.getLogger(__name__).info(f"Migrated: added {added} to gallery_images")
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"gallery_images media columns migration failed: {e}")
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 def _migrate_add_api_token_scopes_column():
     """Add API token scopes for existing installs.
 
@@ -2850,6 +2929,7 @@ def init_db():
     _migrate_add_mode_column()
     _migrate_add_multiuser_owner_columns()
     _migrate_add_gallery_caption_column()
+    _migrate_add_gallery_media_columns()
     _migrate_add_api_token_scopes_column()
     _migrate_backfill_document_owner_from_session()
     _migrate_assign_legacy_owner()
