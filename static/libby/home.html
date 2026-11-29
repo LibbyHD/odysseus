@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Libby — Home</title>
+  <meta name="theme-color" content="#0f1115">
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="icon" href="/static/libby/libby-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/libby/home.css">
+</head>
+<body>
+  <a class="skip" href="#board">Skip to the board</a>
+
+  <header class="top">
+    <a class="brand" href="/home" data-focus aria-label="Libby home">
+      <img src="/static/libby/libby-mark.svg" alt="" width="40" height="40">
+      <span class="brand-text">
+        <span class="brand-name">Libby</span>
+        <span class="brand-sub">LifeOS · LibbyHD</span>
+      </span>
+    </a>
+    <div class="clock" aria-live="off">
+      <span class="clock-time" id="clock-time">--:--</span>
+      <span class="clock-date" id="clock-date"></span>
+    </div>
+    <div class="mode" id="mode" data-state="checking" role="status">
+      <span class="mode-dot" aria-hidden="true"></span>
+      <span class="mode-label" id="mode-label">Checking</span>
+    </div>
+  </header>
+
+  <main id="board" class="board">
+    <section class="card card-now" aria-labelledby="now-h">
+      <h2 id="now-h" class="card-h">Now</h2>
+      <div id="now-body" class="now-body"><p class="muted">Loading your day…</p></div>
+      <form class="ask" id="ask-form" action="/" method="get">
+        <label for="ask-input" class="ask-label">Ask Libby</label>
+        <div class="ask-row">
+          <input id="ask-input" name="ask" type="text" autocomplete="off"
+                 placeholder="What do I need to do today?" data-focus>
+          <button type="submit" data-focus>Ask</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card card-today" aria-labelledby="today-h">
+      <h2 id="today-h" class="card-h">Today <a class="card-link" href="/calendar" data-focus>Calendar</a></h2>
+      <ol id="today-list" class="timeline"><li class="muted">Loading…</li></ol>
+    </section>
+
+    <section class="card card-family" aria-labelledby="family-h">
+      <h2 id="family-h" class="card-h">Family</h2>
+      <div class="family">
+        <a class="kid kid-a" href="https://callum.libbyhd.org" data-focus rel="noopener">
+          <span class="kid-side">A · left</span>
+          <span class="kid-name">Callum</span>
+          <span class="kid-go">Open CallumOS</span>
+        </a>
+        <a class="kid kid-b" href="https://finnley.libbyhd.org" data-focus rel="noopener">
+          <span class="kid-side">B · right</span>
+          <span class="kid-name">Finnley</span>
+          <span class="kid-go">Open FinnleyOS</span>
+        </a>
+      </div>
+      <a class="household" href="https://familyos.libbyhd.org" data-focus rel="noopener">Household view · FamilyOS</a>
+    </section>
+
+    <section class="card card-inbox" aria-labelledby="inbox-h">
+      <h2 id="inbox-h" class="card-h">Inbox <a class="card-link" href="/email" data-focus>Email</a></h2>
+      <div id="inbox-body"><p class="muted">Loading…</p></div>
+    </section>
+
+    <section class="card card-todo" aria-labelledby="todo-h">
+      <h2 id="todo-h" class="card-h">To do <a class="card-link" href="/notes" data-focus>Notes</a></h2>
+      <ul id="todo-list" class="todo"><li class="muted">Loading…</li></ul>
+    </section>
+
+    <section class="card card-links" aria-labelledby="links-h">
+      <h2 id="links-h" class="card-h">Connections</h2>
+      <ul id="links-list" class="links"><li class="muted">Checking…</li></ul>
+    </section>
+  </main>
+
+  <nav class="strip" aria-label="Main">
+    <a href="/home" aria-current="page" data-focus>Home</a>
+    <a href="/" data-focus>Chat</a>
+    <a href="/calendar" data-focus>Calendar</a>
+    <a href="/email" data-focus>Email</a>
+    <a href="/notes" data-focus>Notes</a>
+    <a href="/tasks" data-focus>Tasks</a>
+    <a href="/library" data-focus>Library</a>
+    <span class="strip-health" id="strip-health"></span>
+  </nav>
+
+  <script type="module" src="/static/libby/home.js"></script>
+</body>
+</html>
