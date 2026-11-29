@@ -1010,6 +1010,11 @@ async def serve_index(request: Request):
     # bundled-template routes instead of mislabelling the fault as a 404.
     return serve_html_with_nonce(request, abs_join(BASE_DIR, "index.html"))
 
+# LibbyHD edition: the LifeOS home board (static/libby/home.html).
+@app.get("/home")
+async def serve_libby_home(request: Request):
+    return serve_html_with_nonce(request, abs_join(BASE_DIR, "static/libby/home.html"))
+
 @app.get("/notes")
 async def serve_notes(request: Request):
     return await serve_index(request)

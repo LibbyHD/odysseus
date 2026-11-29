@@ -1276,6 +1276,22 @@ function initializeEventListeners() {
   // once /api/sessions has settled.
   deferRouteOpener(urlPath, _opener);
 
+  // LibbyHD edition: the /home board hands off here. ?ask= pre-fills the
+  // composer (never auto-sends); ?libby=models|connectors opens Settings.
+  {
+    const _lp = new URLSearchParams(location.search);
+    const _ask = _lp.get('ask');
+    const _libbyTab = { models: 'ai', connectors: 'integrations' }[_lp.get('libby') || ''];
+    if (_ask || _libbyTab) {
+      history.replaceState(null, '', location.pathname);
+      setTimeout(() => {
+        if (_libbyTab) { settingsModule.open(_libbyTab); return; }
+        const box = el('message');
+        if (box) { box.value = _ask.slice(0, 4000); box.dispatchEvent(new Event('input', { bubbles: true })); box.focus(); }
+      }, 300);
+    }
+  }
+
   // Archive browser tool button
   const toolLibraryBtn = el('tool-library-btn');
   if (toolLibraryBtn) {
@@ -2473,7 +2489,7 @@ function initializeEventListeners() {
 	        textarea.setAttribute('placeholder', 'Swipe to toggle plan');
 	        return;
 	      }
-	      textarea.setAttribute('placeholder', width < PLACEHOLDER_COMPACT_WIDTH ? 'Message...' : 'Message Odysseus...');
+	      textarea.setAttribute('placeholder', width < PLACEHOLDER_COMPACT_WIDTH ? 'Message...' : 'Message Libby...');
 	    }
 
 	    if (_isMobile && textarea && !textarea._odysseusPlanPlaceholderHint) {

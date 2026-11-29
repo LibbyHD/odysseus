@@ -12,6 +12,8 @@ import { toggle as restoreMinimizedModal } from './modalManager.js';
 import { showModal, hideModal } from './modalVisibility.js';
 
 export const THEMES = {
+  // LibbyHD edition default: calm ink with a warm gold accent (matches /home).
+  libby:      { bg:'#0f1115', fg:'#ece7df', panel:'#171a21', border:'#2a2f3a', red:'#e8b25c' },
   dark:       { bg:'#282c34', fg:'#9cdef2', panel:'#111111', border:'#355a66', red:'#e06c75' },
   light:      { bg:'#f3f5f7', fg:'#26313a', panel:'#ffffff', border:'#cbd3da', red:'#b34d5c' },
   midnight:   { bg:'#0d1117', fg:'#c9d1d9', panel:'#161b22', border:'#30363d', red:'#f85149' },
@@ -37,7 +39,7 @@ export const THEMES = {
   yoyo:       { bg:'#211f23', fg:'#dfdbd7', panel:'#141415', border:'#3e5146', red:'#e09d6c' },
 };
 
-const DEFAULT_THEME = 'dark';
+const DEFAULT_THEME = 'libby';
 const THEME_DISPLAY_NAMES = { ocean: 'starfield' };
 const LS_KEY = 'odysseus-theme';
 const CUSTOM_THEMES_KEY = 'odysseus-custom-themes';
@@ -49,17 +51,19 @@ const FONT_MAP = {
   serif: "Georgia, 'Times New Roman', serif",
   opendyslexic: "'OpenDyslexic', sans-serif",
 };
-const DEFAULT_FONT = 'mono';
+const DEFAULT_FONT = 'sans';
 
 // Compatibility for persisted themes that selected the omitted custom face.
 function normalizeFont(font) {
-  return !font || font === 'gohu' || font === 'GohuFont' ? DEFAULT_FONT : font;
+  if (font === 'gohu' || font === 'GohuFont') return 'mono';
+  return font || DEFAULT_FONT;
 }
 const DEFAULT_DENSITY = 'comfortable';
 const MAX_CUSTOM_THEMES = 8;
 
 // Default background patterns for built-in themes
 const THEME_DEFAULT_PATTERN = {
+  libby:      'none',
   dark:       'none',
   light:      'dots',
   midnight:   'rain',

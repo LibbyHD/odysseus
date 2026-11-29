@@ -140,8 +140,9 @@ const { extractThemeBootstrap } = require('./helpers/theme_bootstrap.cjs');
       const sans = document.documentElement.style.getPropertyValue('--font-family');
       return { fallback, legacy, selected, saved, custom, sans };
     }, origin);
-    assert.equal(fonts.fallback, "'Fira Code', monospace");
-    assert.equal(fonts.legacy, fonts.fallback);
+    // LibbyHD edition: fresh installs default to sans; legacy Gohu saves keep mono.
+    assert(fonts.fallback.includes('system-ui'));
+    assert.equal(fonts.legacy, "'Fira Code', monospace");
     assert.equal(fonts.selected, 'mono');
     assert.equal(fonts.saved, 'mono');
     assert.equal(fonts.custom, 'mono');
@@ -157,7 +158,7 @@ const { extractThemeBootstrap } = require('./helpers/theme_bootstrap.cjs');
       eval(code);
       return document.documentElement.style.getPropertyValue('--font-family');
     }, bootstrap);
-    assert.equal(early, fonts.fallback);
+    assert.equal(early, fonts.legacy);
     console.log(JSON.stringify({ website: true, fonts: true, print: true, pwa: true }));
   } finally {
     await browser.close();
