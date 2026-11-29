@@ -51,7 +51,11 @@ _ocr_unavailable = False
 
 
 def get_gallery_dir() -> Path:
-    img_dir = Path("data/generated_images")
+    try:
+        from src.constants import GENERATED_IMAGES_DIR
+        img_dir = Path(GENERATED_IMAGES_DIR)
+    except Exception:
+        img_dir = Path("data/generated_images")
     img_dir.mkdir(parents=True, exist_ok=True)
     return img_dir
 
@@ -203,18 +207,17 @@ def _ensure_album(db, owner: str, album_name: str, description: str = "") -> Opt
     clean = (album_name or "").strip()
     if not clean:
         return None
-    existing = (
-        db.query(GalleryAlbum)
-        .filter(GalleryAlbum.owner == owner, GalleryAlbum.name == clean)
-        .first()
-    )
+    aq = db.query(GalleryAlbum).filter(GalleryAlbum.name == clean)
+    if owner:
+        aq = aq.filter(GalleryAlbum.owner == owner)
+    existing = aq.first()
     if existing:
         return existing.id
     album = GalleryAlbum(
         id=str(uuid.uuid4()),
         name=clean[:200],
         description=description,
-        owner=owner,
+        owner=(owner or None),
     )
     db.add(album)
     db.flush()
@@ -246,10 +249,9 @@ def ingest_gallery_bytes(
         return {"ok": False, "error": "Empty media payload"}
 
     file_hash = hashlib.sha256(content).hexdigest()
-    dup_q = db.query(GalleryImage).filter(
-        GalleryImage.owner == owner,
-        GalleryImage.is_active == True,
-    )
+    dup_q = db.query(GalleryImage).filter(GalleryImage.is_active == True)
+    if owner:
+        dup_q = dup_q.filter(GalleryImage.owner == owner)
     existing = dup_q.filter(GalleryImage.file_hash == file_hash).first()
     if not existing and external_id:
         existing = dup_q.filter(
@@ -293,7 +295,7 @@ def ingest_gallery_bytes(
         external_url=external_url,
         tags=(tags or "").strip(),
         ocr_text=ocr_text,
-        owner=owner,
+        owner=(owner or None),
         file_hash=file_hash,
         file_size=len(content),
         width=exif.get("width"),
@@ -370,7 +372,7 @@ def save_google_client_config(
     if not conn:
         conn = GoogleMediaConnection(
             id=str(uuid.uuid4()),
-            owner=owner,
+            owner=(owner or None),
             provider="google",
         )
         db.add(conn)
@@ -447,7 +449,7 @@ async def exchange_google_code(
     if not conn:
         conn = GoogleMediaConnection(
             id=str(uuid.uuid4()),
-            owner=owner,
+            owner=(owner or None),
             provider="google",
         )
         db.add(conn)
@@ -927,7 +929,7 @@ def save_immich_config(db, owner: str, base_url: str, api_key: Optional[str] = N
     if not conn:
         conn = GoogleMediaConnection(
             id=str(uuid.uuid4()),
-            owner=owner,
+            owner=(owner or None),
             provider="immich",
         )
         db.add(conn)

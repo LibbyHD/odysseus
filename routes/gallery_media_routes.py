@@ -56,7 +56,7 @@ from services.google_media import (
     save_immich_config,
     update_image_search_embedding,
 )
-from src.auth_helpers import get_current_user
+from src.auth_helpers import get_current_user, require_user, _auth_disabled
 
 logger = logging.getLogger(__name__)
 
@@ -85,10 +85,29 @@ def _cookie_kwargs() -> Dict[str, Any]:
 
 
 def _require_user(request: Request) -> str:
-    user = get_current_user(request)
-    if not user:
-        raise HTTPException(401, "Authentication required")
-    return user
+    """Return authenticated username, or '__local__' when AUTH_ENABLED=false."""
+    user = require_user(request)
+    return user if user else "__local__"
+
+
+def _img_owner_filter(q, user: str):
+    if user and user != "__local__":
+        return q.filter(GalleryImage.owner == user)
+    if _auth_disabled():
+        return q
+    return q.filter(GalleryImage.owner == user)
+
+
+def _album_owner_filter(q, user: str):
+    if user and user != "__local__":
+        return q.filter(GalleryAlbum.owner == user)
+    if _auth_disabled():
+        return q
+    return q.filter(GalleryAlbum.owner == user)
+
+
+def _db_img_owner(user: str) -> Optional[str]:
+    return None if (user == "__local__" and _auth_disabled()) else user
 
 
 def _share_secret_key() -> bytes:
@@ -132,31 +151,23 @@ def _load_active_share(db, token: str) -> GalleryShare:
 
 def _resolve_share_images(db, share: GalleryShare) -> List[GalleryImage]:
     if share.share_type == "album" and share.album_id:
-        return (
-            db.query(GalleryImage)
-            .filter(
-                GalleryImage.album_id == share.album_id,
-                GalleryImage.owner == share.owner,
-                GalleryImage.is_active == True,
-            )
-            .order_by(GalleryImage.taken_at.desc(), GalleryImage.created_at.desc())
-            .all()
+        q = db.query(GalleryImage).filter(
+            GalleryImage.album_id == share.album_id,
+            GalleryImage.is_active == True,
         )
+        q = _img_owner_filter(q, share.owner)
+        return q.order_by(GalleryImage.taken_at.desc(), GalleryImage.created_at.desc()).all()
     try:
         ids = json.loads(share.image_ids or "[]")
     except Exception:
         ids = []
     if not ids:
         return []
-    rows = (
-        db.query(GalleryImage)
-        .filter(
-            GalleryImage.id.in_(ids),
-            GalleryImage.owner == share.owner,
-            GalleryImage.is_active == True,
-        )
-        .all()
+    q = db.query(GalleryImage).filter(
+        GalleryImage.id.in_(ids),
+        GalleryImage.is_active == True,
     )
+    rows = _img_owner_filter(q, share.owner).all()
     by_id = {r.id: r for r in rows}
     return [by_id[i] for i in ids if i in by_id]
 
@@ -421,8 +432,9 @@ def setup_gallery_media_routes() -> APIRouter:
 
     @router.get("/api/gallery/google/callback")
     async def google_media_callback(request: Request):
-        user = get_current_user(request)
-        if not user:
+        try:
+            user = _require_user(request)
+        except HTTPException:
             return HTMLResponse("<h3>Please sign in to Odysseus first, then retry Google Connect.</h3>", status_code=401)
 
         err = request.query_params.get("error")
@@ -550,7 +562,7 @@ def setup_gallery_media_routes() -> APIRouter:
             token = await get_valid_google_access_token(db, user)
             return await import_picker_session(
                 db,
-                user,
+                _db_img_owner(user),
                 token,
                 session_id,
                 album_id=album_id,
@@ -584,7 +596,7 @@ def setup_gallery_media_routes() -> APIRouter:
             try:
                 return import_takeout_zip(
                     db,
-                    user,
+                    _db_img_owner(user),
                     zip_bytes,
                     album_id=album_id,
                     auto_albums=auto_albums,
@@ -619,7 +631,7 @@ def setup_gallery_media_routes() -> APIRouter:
             try:
                 return import_takeout_folder(
                     db,
-                    user,
+                    _db_img_owner(user),
                     folder_path,
                     album_id=album_id,
                     auto_albums=auto_albums,
@@ -738,7 +750,7 @@ def setup_gallery_media_routes() -> APIRouter:
                 raise HTTPException(400, "Immich is not configured")
             return await immich_import_assets(
                 db,
-                user,
+                _db_img_owner(user),
                 cfg["base_url"],
                 cfg["api_key"],
                 asset_ids,
@@ -822,7 +834,7 @@ def setup_gallery_media_routes() -> APIRouter:
             token = await get_valid_google_access_token(db, user)
             return await drive_import_files(
                 db,
-                user,
+                _db_img_owner(user),
                 token,
                 file_ids,
                 album_id=album_id,
@@ -864,15 +876,13 @@ def setup_gallery_media_routes() -> APIRouter:
                     except Exception:
                         pass
 
-            imgs = (
-                db.query(GalleryImage)
-                .filter(
+            imgs = _img_owner_filter(
+                db.query(GalleryImage).filter(
                     GalleryImage.id.in_(image_ids),
-                    GalleryImage.owner == user,
                     GalleryImage.is_active == True,
-                )
-                .all()
-            )
+                ),
+                user,
+            ).all()
             if not imgs:
                 raise HTTPException(404, "No matching gallery images found")
 
@@ -920,15 +930,13 @@ def setup_gallery_media_routes() -> APIRouter:
         def _run():
             db = SessionLocal()
             try:
-                img = (
-                    db.query(GalleryImage)
-                    .filter(
+                img = _img_owner_filter(
+                    db.query(GalleryImage).filter(
                         GalleryImage.id == image_id,
-                        GalleryImage.owner == user,
                         GalleryImage.is_active == True,
-                    )
-                    .first()
-                )
+                    ),
+                    user,
+                ).first()
                 if not img:
                     raise HTTPException(404, "Image not found")
                 path = get_gallery_dir() / img.filename
@@ -955,10 +963,12 @@ def setup_gallery_media_routes() -> APIRouter:
         def _run():
             db = SessionLocal()
             try:
-                q = db.query(GalleryImage).filter(
-                    GalleryImage.owner == user,
-                    GalleryImage.is_active == True,
-                    (GalleryImage.ocr_text == None) | (GalleryImage.ocr_text == ""),
+                q = _img_owner_filter(
+                    db.query(GalleryImage).filter(
+                        GalleryImage.is_active == True,
+                        (GalleryImage.ocr_text == None) | (GalleryImage.ocr_text == ""),
+                    ),
+                    user,
                 )
                 if album_id:
                     q = q.filter(GalleryImage.album_id == album_id)
@@ -997,9 +1007,9 @@ def setup_gallery_media_routes() -> APIRouter:
         def _run():
             db = SessionLocal()
             try:
-                q = db.query(GalleryImage).filter(
-                    GalleryImage.owner == user,
-                    GalleryImage.is_active == True,
+                q = _img_owner_filter(
+                    db.query(GalleryImage).filter(GalleryImage.is_active == True),
+                    user,
                 )
                 if not force:
                     q = q.filter(
@@ -1058,38 +1068,33 @@ def setup_gallery_media_routes() -> APIRouter:
         db = SessionLocal()
         try:
             if album_id:
-                alb = (
-                    db.query(GalleryAlbum)
-                    .filter(GalleryAlbum.id == album_id, GalleryAlbum.owner == user)
-                    .first()
-                )
+                alb = _album_owner_filter(
+                    db.query(GalleryAlbum).filter(GalleryAlbum.id == album_id),
+                    user,
+                ).first()
                 if not alb:
                     raise HTTPException(404, "Album not found")
                 share_type = "album"
                 if not title:
                     title = alb.name
                 verified_ids: List[str] = []
-                item_count = (
-                    db.query(GalleryImage)
-                    .filter(
+                item_count = _img_owner_filter(
+                    db.query(GalleryImage).filter(
                         GalleryImage.album_id == album_id,
-                        GalleryImage.owner == user,
                         GalleryImage.is_active == True,
-                    )
-                    .count()
-                )
+                    ),
+                    user,
+                ).count()
             else:
                 if not image_ids:
                     raise HTTPException(400, "Provide album_id or image_ids")
-                owned = (
-                    db.query(GalleryImage)
-                    .filter(
+                owned = _img_owner_filter(
+                    db.query(GalleryImage).filter(
                         GalleryImage.id.in_(image_ids),
-                        GalleryImage.owner == user,
                         GalleryImage.is_active == True,
-                    )
-                    .all()
-                )
+                    ),
+                    user,
+                ).all()
                 owned_map = {img.id: img for img in owned}
                 verified_ids = [i for i in image_ids if i in owned_map]
                 if not verified_ids:

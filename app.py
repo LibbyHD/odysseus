@@ -254,6 +254,13 @@ _HEAVY_IMAGE_OP_PREFIXES = (
     "/api/image/enhance-face",
     "/api/gallery/ai-upscale",
     "/api/gallery/style-transfer",
+    # LibbyHD gallery integrations: long imports/indexing must survive a deploy restart
+    "/api/gallery/takeout",
+    "/api/gallery/google-photos",
+    "/api/gallery/drive",
+    "/api/gallery/immich",
+    "/api/gallery/ocr-batch",
+    "/api/gallery/reindex-search",
     "/api/editor/agent",
 )
 

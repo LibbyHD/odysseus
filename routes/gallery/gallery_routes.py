@@ -1281,6 +1281,7 @@ def setup_gallery_routes() -> APIRouter:
                     term = f"%{escape_like_pattern(tok)}%"
                     kw_parts.append(or_(
                         GalleryImage.prompt.ilike(term, escape="\\"),
+                        GalleryImage.caption.ilike(term, escape="\\"),
                         GalleryImage.tags.ilike(term, escape="\\"),
                         GalleryImage.ai_tags.ilike(term, escape="\\"),
                         GalleryImage.ocr_text.ilike(term, escape="\\"),
