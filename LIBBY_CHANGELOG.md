@@ -4,6 +4,17 @@ All notable changes made to the LibbyHD edition of Odysseus (`C:\Users\15192\fam
 
 ## 2026-11-30
 
+### Fast Boot, Interactive Connected Mind Map, Advocate Presenter & Live Connectors
+- **Fixed 4-minute startup freeze (`src/personal_docs.py`, `src/app_initializer.py`):** `PersonalDocsManager` now supports `defer_refresh=True` (enabled at server startup) so Libby binds port `7000` in seconds while refreshing the keyword fallback index quietly in a background daemon thread (ChromaDB `48,642` chunks stay ready immediately).
+- **Complete Connected LibbyHD Mind Map (`services/libby_workspace.py`, `routes/workspace_routes.py`, `static/libby/workspace.*`):**
+  - New `GET /api/workspace/mindmap` uniting real Obsidian `[[wikilink]]` notes (`1,052` notes / `471` edges), People (`Matthew`, `Kellsie`, `Callum`, `Finnley`), Office Rooms, and Synced Drive folders automatically with zero manual entry.
+  - Interactive HTML5 Canvas force layout with mouse-wheel zoom, click-drag pan, draggable nodes, 1-hop hover glow, layer filters (`All`, `People & Rooms`, `Obsidian Notes`, `Drive`, `All Vault Notes`), and click-to-open.
+- **Redesigned Navigation Bar & Beside-Me Advocate Presenter (`/home`):**
+  - Clean 2-pane layout (`✦ Mind Map`, `📝 Notes`, `📁 Drive`, `🛡 Advocate`, `📥 Triage`, `🔌 Connectors`, `🖼 Photos`, `⚙ Command`) giving full screen space while the shared floating Libby Chat Widget + 🚩 Flag Button overlay cleanly.
+  - **🛡 Advocate Presenter Mode:** Calm large-type clinic/caseworker screen with **🔊 Speak for Me**, automatic Privacy Shield (strips `do_not_send`), **🖨 Print / Save PDF**, and **Instant Proof Finder** (`GET /api/libbyhd/proof`).
+  - **🔌 Live Connectors Panel (`GET /api/libbyhd/connectors`):** Live status cards across Obsidian, ChromaDB, MyDrive_docs, Gemini/Groq/Ollama AI, Google Photos/Drive OAuth, Gmail/Calendar, SearXNG, and `libby.libbyhd.org` tunnel with 1-click setup links.
+- **Floating Chat Widget Enhancements (`static/libby/chat-widget.*`):** Added **🎙 Voice** dictation and **Proof** (`/proof <query>`) clickable primary-artifact cards directly inside the floating chat widget.
+
 ### Damaged-File Crash Protection & Auto-Populated Node Graph
 - **Skip damaged files during indexing instead of crashing:**
   - `src/personal_docs.py`: wrapped `extract_office_text()` and per-file indexing inside `load_personal_index()` in `try/except`, logging a warning and continuing cleanly when a corrupt `.pdf`, `.docx`, `.doc`, or unreadable file is encountered.

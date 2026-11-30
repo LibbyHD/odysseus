@@ -447,7 +447,9 @@ def export_feedback_markdown(db, owner: Optional[str]) -> str:
     ]
     if not items:
         lines.append("_No open flags right now._")
-        return "\n".join(lines) + "\n"
+        return "\n".join(lines)
+
+
 
     for it in items:
         lines.append(f"## [{it['kind']}] {it['id']} — `{it['page_route']}`")
@@ -468,3 +470,292 @@ def export_feedback_markdown(db, owner: Optional[str]) -> str:
         lines.append("")
 
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Live Connectors Health Audit & Instant Proof Finder
+# ---------------------------------------------------------------------------
+
+def check_connectors_health(db, owner: Optional[str]) -> Dict[str, Any]:
+    """Live, read-only health check across all LibbyHD connectors (never exposes secret values)."""
+    import httpx
+    from core.database import EmailAccount, GalleryImage, GoogleMediaConnection, ModelEndpoint
+    from services.libby_workspace import build_obsidian_graph, get_drive_root
+
+    items: List[Dict[str, Any]] = []
+
+    # 1. Obsidian Knowledge Graph
+    try:
+        og = build_obsidian_graph()
+        if og.get("available"):
+            items.append({
+                "id": "obsidian",
+                "name": "Obsidian Knowledge Graph",
+                "status": "connected",
+                "detail": f"{len(og.get('nodes', []))} notes · {len(og.get('edges', []))} wikilinks synced",
+                "action_label": "Open Mind Map",
+                "action_view": "graph",
+            })
+        else:
+            items.append({
+                "id": "obsidian",
+                "name": "Obsidian Knowledge Graph",
+                "status": "needs_setup",
+                "detail": "FAMILYOS_KNOWLEDGE_GRAPH folder not detected",
+                "action_label": "Open Drive",
+                "action_view": "drive",
+            })
+    except Exception as exc:
+        items.append({"id": "obsidian", "name": "Obsidian Knowledge Graph", "status": "offline", "detail": str(exc)[:100]})
+
+    # 2. ChromaDB Vector Search
+    try:
+        with httpx.Client(timeout=1.5) as client:
+            cols = client.get("http://127.0.0.1:8100/api/v2/tenants/default_tenant/databases/default_database/collections").json()
+            rag_chunks = 0
+            for col in cols if isinstance(cols, list) else []:
+                if "rag" in str(col.get("name") or ""):
+                    cnt_r = client.get(
+                        f"http://127.0.0.1:8100/api/v2/tenants/default_tenant/databases/default_database/collections/{col['id']}/count"
+                    )
+                    if cnt_r.status_code == 200 and cnt_r.text.strip().isdigit():
+                        rag_chunks += int(cnt_r.text.strip())
+            items.append({
+                "id": "chromadb",
+                "name": "Document Search (ChromaDB)",
+                "status": "connected",
+                "detail": f"{rag_chunks:,} indexed passages ready on localhost:8100",
+                "action_label": "Open Library",
+                "action_url": "/library",
+            })
+    except Exception:
+        items.append({
+            "id": "chromadb",
+            "name": "Document Search (ChromaDB)",
+            "status": "offline",
+            "detail": "ChromaDB not responding on localhost:8100",
+            "action_label": "Open Library",
+            "action_url": "/library",
+        })
+
+    # 3. Synced MyDrive_docs
+    drive_root = get_drive_root()
+    items.append({
+        "id": "mydrive_local",
+        "name": "Synced Google Drive (MyDrive_docs)",
+        "status": "connected" if drive_root else "needs_setup",
+        "detail": str(drive_root) if drive_root else "MyDrive_docs folder not found",
+        "action_label": "Browse Drive",
+        "action_view": "drive",
+    })
+
+    # 4. AI Models (Gemini / Groq / Ollama)
+    has_gemini_key = bool((os.getenv("GEMINI_API_KEY") or "").strip())
+    has_groq_key = bool((os.getenv("GROQ_API_KEY") or "").strip())
+    endpoints = db.query(ModelEndpoint).all() if hasattr(ModelEndpoint, "__tablename__") else []
+    ep_names = [e.name for e in endpoints if getattr(e, "name", None)]
+    ollama_up = False
+    try:
+        with httpx.Client(timeout=1.2) as client:
+            ollama_up = client.get("http://127.0.0.1:11434/api/tags").status_code == 200
+    except Exception:
+        pass
+    if has_gemini_key or has_groq_key or ollama_up:
+        active_bits = []
+        if has_gemini_key:
+            active_bits.append("Gemini key set")
+        if has_groq_key:
+            active_bits.append("Groq key set")
+        if ollama_up:
+            active_bits.append("Ollama running")
+        items.append({
+            "id": "ai_models",
+            "name": "AI Models (Gemini / Groq / Ollama)",
+            "status": "connected",
+            "detail": " · ".join(active_bits),
+            "action_label": "Open Chat",
+            "action_url": "/",
+        })
+    else:
+        items.append({
+            "id": "ai_models",
+            "name": "AI Models (Gemini / Groq / Ollama)",
+            "status": "needs_setup",
+            "detail": f"Configured endpoints: {', '.join(ep_names[:3]) or 'none'} — add free Gemini key via /setup gemini in Chat",
+            "action_label": "Get Gemini Key ↗",
+            "action_url": "https://aistudio.google.com/app/apikey",
+            "external": True,
+        })
+
+    # 5. Google Photos & Live Google Drive OAuth
+    oauth_ready = bool((os.getenv("GOOGLE_OAUTH_CLIENT_ID") or "").strip() and (os.getenv("GOOGLE_OAUTH_CLIENT_SECRET") or "").strip())
+    g_conns = db.query(GoogleMediaConnection).all()
+    g_connected = [c.provider for c in g_conns if getattr(c, "access_token", None)]
+    gal_count = db.query(GalleryImage).count()
+    items.append({
+        "id": "google_photos_drive",
+        "name": "Google Photos & Live Drive OAuth",
+        "status": "connected" if g_connected else "needs_setup",
+        "detail": (
+            f"Connected: {', '.join(g_connected)} · {gal_count} gallery items"
+            if g_connected
+            else ("Google client configured — click Allow once in Photos & Cloud" if oauth_ready else "Google OAuth client missing in .env")
+        ),
+        "action_label": "Connect in Photos",
+        "action_url": "/gallery",
+    })
+
+    # 6. Gmail & Calendar
+    email_count = db.query(EmailAccount).count()
+    items.append({
+        "id": "gmail_calendar",
+        "name": "Gmail & Calendar",
+        "status": "connected" if email_count > 0 else "needs_setup",
+        "detail": f"{email_count} account(s) connected" if email_count else "Not connected yet — add Gmail in Email settings",
+        "action_label": "Open Email",
+        "action_url": "/email",
+    })
+
+    # 7. SearXNG Web Search
+    searx_up = False
+    try:
+        searx_url = (os.getenv("SEARXNG_INSTANCE") or "http://127.0.0.1:8080").rstrip("/")
+        with httpx.Client(timeout=1.2) as client:
+            searx_up = client.get(f"{searx_url}/healthz").status_code < 400
+    except Exception:
+        pass
+    items.append({
+        "id": "searxng",
+        "name": "Web Search (SearXNG)",
+        "status": "connected" if searx_up else "offline",
+        "detail": "Running locally on port 8080" if searx_up else "SearXNG not reachable on port 8080",
+    })
+
+    # 8. Private Phone Tunnel (libby.libbyhd.org)
+    tunnel_cfg = Path(os.path.expanduser("~")) / ".cloudflared" / "config-libby.yml"
+    items.append({
+        "id": "phone_tunnel",
+        "name": "Private Phone Address (libby.libbyhd.org)",
+        "status": "connected" if tunnel_cfg.exists() else "needs_setup",
+        "detail": "Cloudflare tunnel configured behind Google Access" if tunnel_cfg.exists() else "Tunnel config not found",
+        "action_label": "Open Phone URL ↗",
+        "action_url": "https://libby.libbyhd.org",
+        "external": True,
+    })
+
+    connected_n = sum(1 for x in items if x["status"] == "connected")
+    return {
+        "ok": True,
+        "summary": {"connected": connected_n, "total": len(items)},
+        "connectors": items,
+    }
+
+
+def find_instant_proofs(
+    db,
+    owner: Optional[str],
+    query: str,
+    *,
+    advocate_safe: bool = True,
+    limit: int = 8,
+) -> Dict[str, Any]:
+    """Instant primary-artifact proof finder across Obsidian, MyDrive_docs, Event Ledger, and OCR Photos."""
+    from core.database import GalleryImage, LibbyCostRecord, LibbyEvent
+    from services.libby_workspace import list_drive_local, search_vault
+
+    q = (query or "").strip()
+    if not q:
+        return {"ok": True, "query": "", "proofs": []}
+
+    proofs: List[Dict[str, Any]] = []
+
+    # 1. Event Ledger (with paired Cost/Burden + Verbatim Quote; strips do_not_send in advocate_safe mode)
+    ev_q = db.query(LibbyEvent).filter(LibbyEvent.is_active == True)
+    if owner:
+        ev_q = ev_q.filter(LibbyEvent.owner == owner)
+    if advocate_safe:
+        ev_q = ev_q.filter(LibbyEvent.source_status != "do_not_send")
+
+    terms = [t for t in re.split(r"\s+", q.lower()) if len(t) >= 2]
+    matched_events = []
+    for ev in ev_q.order_by(LibbyEvent.occurred_at.desc()).limit(150).all():
+        blob = f"{ev.summary} {ev.verbatim_quote or ''} {ev.case_id} {ev.person_id} {ev.source_id or ''}".lower()
+        if any(t in blob for t in terms):
+            matched_events.append(ev)
+            if len(matched_events) >= limit:
+                break
+
+    for ev in matched_events:
+        cost = db.query(LibbyCostRecord).filter(LibbyCostRecord.event_id == ev.event_id).first()
+        cost_str = ""
+        if cost:
+            m_txt = f"${cost.money_amount:.2f}" if cost.money_amount is not None else "required_to_confirm"
+            t_txt = f"{cost.time_minutes}m" if cost.time_minutes is not None else "required_to_confirm"
+            cost_str = f" · cost: {m_txt} · time: {t_txt}"
+        proofs.append({
+            "kind": "ledger_event",
+            "title": f"{ev.event_id} ({ev.person_id} · {ev.case_id})",
+            "snippet": ev.summary + (f' — "{ev.verbatim_quote}"' if ev.verbatim_quote else "") + cost_str,
+            "source_status": ev.source_status,
+            "source_id": ev.source_id or ev.event_id,
+            "open_action": {"type": "open_view", "view": "command", "tab": "ledger"},
+        })
+
+    # 2. Obsidian Vault Notes
+    for hit in search_vault(q, limit=limit):
+        proofs.append({
+            "kind": "obsidian_note",
+            "title": hit["title"],
+            "path": hit["path"],
+            "snippet": hit["snippet"] or hit["path"],
+            "source_status": "source_supported",
+            "open_action": {"type": "open_note", "path": hit["path"]},
+        })
+
+    # 3. Synced Google Drive Primary Artifacts (PDF, DOCX, Audio, Image)
+    try:
+        d_res = list_drive_local(query=q, limit=limit)
+        for it in d_res.get("items") or []:
+            if it["type"] != "file":
+                continue
+            if advocate_safe and "do_not_send" in it["path"].lower():
+                continue
+            proofs.append({
+                "kind": f"drive_{it['kind']}",
+                "title": it["name"],
+                "path": it["path"],
+                "snippet": f"Drive artifact ({it['kind']}) · {it['path']}",
+                "source_status": "source_supported",
+                "open_action": {"type": "preview_drive_file", "path": it["path"]},
+            })
+    except Exception:
+        pass
+
+    # 4. OCR Gallery Photos
+    try:
+        g_q = db.query(GalleryImage)
+        if owner:
+            g_q = g_q.filter(GalleryImage.owner == owner)
+        for img in g_q.order_by(GalleryImage.created_at.desc()).limit(100).all():
+            blob = f"{img.prompt or ''} {img.ocr_text or ''} {img.filename or ''}".lower()
+            if any(t in blob for t in terms):
+                proofs.append({
+                    "kind": "gallery_photo",
+                    "title": img.filename or img.id,
+                    "snippet": (img.ocr_text or img.prompt or "Gallery image")[:180],
+                    "source_status": "source_supported",
+                    "open_action": {"type": "open_view", "view": "gallery"},
+                })
+                if len(proofs) >= limit * 3:
+                    break
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "query": q,
+        "advocate_safe": advocate_safe,
+        "total": len(proofs),
+        "proofs": proofs[: limit * 3],
+    }
+

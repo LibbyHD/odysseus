@@ -441,6 +441,219 @@ def build_obsidian_graph(focus: Optional[str] = None) -> Dict[str, Any]:
     }
 
 
+def build_connected_mindmap(
+    db,
+    owner: Optional[str],
+    *,
+    focus: Optional[str] = None,
+    include_all_notes: bool = False,
+) -> Dict[str, Any]:
+    """Complete connected LibbyHD Mind Map uniting Obsidian [[wikilinks]], People,
+    Office Rooms, Synced Drive Hubs, and Live Event Ledger records (zero manual entry)."""
+    from services.libbyhd_service import LIBBY_PEOPLE
+    from services.libby_router import list_office_rooms_status
+
+    og = build_obsidian_graph(focus=focus)
+    all_obs_nodes = og.get("nodes") or []
+    all_obs_edges = og.get("edges") or []
+    total_vault_notes = len(all_obs_nodes)
+    total_vault_links = len(all_obs_edges)
+
+    nodes: List[Dict[str, Any]] = []
+    edges: List[Dict[str, str]] = []
+    edge_set = set()
+
+    def add_edge(src: str, dst: str):
+        if src == dst:
+            return
+        k = (src, dst)
+        if k not in edge_set:
+            edge_set.add(k)
+            edges.append({"from": src, "to": dst})
+
+    # 1. Core Libby Hub
+    nodes.append({
+        "id": "hub:libby",
+        "label": "LibbyHD",
+        "kind": "hub",
+        "folder": "SYSTEM",
+        "color": "#e8b25c",
+        "degree": 20,
+        "subtitle": f"{total_vault_notes} Obsidian notes · {total_vault_links} wikilinks",
+        "open_action": {"type": "open_view", "view": "connectors"},
+    })
+
+    # 2. People (strictly separate!)
+    person_keywords = {
+        "USER-001": ("matthew", "odsp", "ostomy", "dental", "traverse", "obia"),
+        "USER-002": ("kellsie", "coverage", "respite", "relief"),
+        "USER-003": ("callum", "baby a"),
+        "USER-004": ("finnley", "finley", "baby b", "svt", "ssah", "propranolol"),
+    }
+    for pid, p in LIBBY_PEOPLE.items():
+        if pid == "HOUSEHOLD":
+            continue
+        nid = f"person:{pid}"
+        nodes.append({
+            "id": nid,
+            "label": p["short"],
+            "kind": "person",
+            "folder": "PEOPLE",
+            "color": p["accent"],
+            "degree": 12,
+            "subtitle": f"{p['role']} · {pid}",
+            "open_action": {
+                "type": "open_view",
+                "view": "advocate",
+                "mode": {
+                    "USER-001": "matthew_advocacy",
+                    "USER-002": "kellsie_relief",
+                    "USER-003": "callum_clinic",
+                    "USER-004": "finnley_clinic",
+                }.get(pid, "matthew_advocacy"),
+            },
+        })
+        add_edge("hub:libby", nid)
+
+    # 3. Office Rooms (with live Event/Triage counts)
+    rooms = list_office_rooms_status(db, owner)
+    for r in rooms:
+        rid = f"room:{r['id']}"
+        nodes.append({
+            "id": rid,
+            "label": r["name"].replace(" Office", ""),
+            "kind": "room",
+            "folder": "ROOMS",
+            "color": r["accent"],
+            "degree": 8 + r["event_count"] + r["pending_triage"],
+            "subtitle": f"{r['event_count']} ledger · {r['pending_triage']} triage · {r['risk']}",
+            "open_action": {"type": "open_view", "view": "command", "tab": "queues"},
+        })
+        add_edge("hub:libby", rid)
+        if r["default_person"] in person_keywords:
+            add_edge(f"person:{r['default_person']}", rid)
+
+    # 4. Synced Google Drive Evidence Hubs (top directories from MyDrive_docs)
+    drive_root = get_drive_root()
+    if drive_root:
+        drive_dirs = sorted(
+            [d for d in drive_root.iterdir() if d.is_dir() and not d.name.startswith(".") and d.name != "FAMILYOS_KNOWLEDGE_GRAPH"],
+            key=lambda x: x.name.lower(),
+        )[:10]
+        for d in drive_dirs:
+            did = f"drive:{d.name}"
+            nodes.append({
+                "id": did,
+                "label": d.name[:24],
+                "kind": "drive",
+                "folder": "DRIVE",
+                "color": "#5cc8b0",
+                "degree": 4,
+                "subtitle": f"Google Drive folder · {d.name}",
+                "open_action": {"type": "open_drive", "path": d.name, "query": ""},
+            })
+            add_edge("hub:libby", did)
+            dlow = d.name.lower()
+            if "audio" in dlow or "rogers" in dlow:
+                add_edge(did, "room:rogers_dispute")
+            if "mccss" in dlow or "odsp" in dlow:
+                add_edge(did, "room:odsp_mccss")
+            if "kellsie" in dlow:
+                add_edge(did, "person:USER-002")
+
+    # 5. Real Obsidian Notes & [[Wikilinks]] (auto-connected to People + Rooms!)
+    if include_all_notes:
+        chosen_obs = all_obs_nodes
+    else:
+        # Focus neighborhood + top connected hub notes + key folders (00_HOME, 01_PEOPLE, 02_CASES)
+        hi_set = set(og.get("highlight_ids") or [])
+        chosen_obs = []
+        seen_obs = set()
+        for n in all_obs_nodes:
+            if n["id"] in hi_set or n["degree"] >= 2 or n["folder"] in ("00_HOME", "01_PEOPLE", "02_CASES"):
+                chosen_obs.append(n)
+                seen_obs.add(n["id"])
+                if len(chosen_obs) >= 120:
+                    break
+        if len(chosen_obs) < 60:
+            for n in all_obs_nodes:
+                if n["id"] not in seen_obs:
+                    chosen_obs.append(n)
+                    seen_obs.add(n["id"])
+                    if len(chosen_obs) >= 80:
+                        break
+
+    chosen_ids = {n["id"] for n in chosen_obs}
+    for n in chosen_obs:
+        oid = f"note:{n['id']}"
+        nodes.append({
+            "id": oid,
+            "vault_path": n["id"],
+            "label": n["label"],
+            "kind": "note",
+            "folder": n["folder"],
+            "color": n["color"],
+            "degree": n["degree"],
+            "subtitle": f"Obsidian · {n['id']} · {n['degree']} link(s)",
+            "open_action": {"type": "open_note", "path": n["id"]},
+        })
+        low_title = f"{n['label']} {n['id']}".lower()
+        for pid, kws in person_keywords.items():
+            if any(k in low_title for k in kws):
+                add_edge(f"person:{pid}", oid)
+        if "rogers" in low_title:
+            add_edge("room:rogers_dispute", oid)
+        elif "formula" in low_title or "hespeler" in low_title:
+            add_edge("room:formula_supply", oid)
+        elif "odsp" in low_title or "traverse" in low_title or "obia" in low_title:
+            add_edge("room:odsp_mccss", oid)
+        elif "finnley" in low_title or "svt" in low_title or "ssah" in low_title:
+            add_edge("room:finnley_care", oid)
+        elif "callum" in low_title:
+            add_edge("room:callum_care", oid)
+        elif n["folder"] == "00_HOME":
+            add_edge("hub:libby", oid)
+
+    for e in all_obs_edges:
+        if e["from"] in chosen_ids and e["to"] in chosen_ids:
+            add_edge(f"note:{e['from']}", f"note:{e['to']}")
+
+    # Focus & highlight IDs mapped to prefixed mindmap IDs
+    focus_node_id = None
+    highlight_ids: List[str] = []
+    if focus and focus.strip():
+        fq = focus.strip().lower()
+        if og.get("focus_id") and og["focus_id"] in chosen_ids:
+            focus_node_id = f"note:{og['focus_id']}"
+        else:
+            hit = next((nd for nd in nodes if fq in nd["label"].lower() or fq in nd["id"].lower()), None)
+            if hit:
+                focus_node_id = hit["id"]
+        if focus_node_id:
+            nbrs = {focus_node_id}
+            for e in edges:
+                if e["from"] == focus_node_id:
+                    nbrs.add(e["to"])
+                elif e["to"] == focus_node_id:
+                    nbrs.add(e["from"])
+            highlight_ids = sorted(nbrs)
+
+    return {
+        "ok": True,
+        "available": True,
+        "stats": {
+            "total_vault_notes": total_vault_notes,
+            "total_vault_links": total_vault_links,
+            "shown_nodes": len(nodes),
+            "shown_edges": len(edges),
+        },
+        "nodes": nodes,
+        "edges": edges,
+        "focus_id": focus_node_id,
+        "highlight_ids": highlight_ids,
+    }
+
+
 # ---------------------------------------------------------------------------
 # 2. Google Drive Explorer (Read-Only MyDrive_docs + Live Google Drive Bridge)
 # ---------------------------------------------------------------------------

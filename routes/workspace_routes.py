@@ -14,6 +14,7 @@ from src.auth_helpers import _auth_disabled, require_user
 from services.libby_workspace import (
     _safe_resolve,
     append_vault_note,
+    build_connected_mindmap,
     build_obsidian_graph,
     get_drive_root,
     list_drive_cloud,
@@ -91,6 +92,19 @@ def setup_workspace_routes() -> APIRouter:
     async def api_vault_graph(request: Request, focus: Optional[str] = Query(None)):
         _caller(request)
         return build_obsidian_graph(focus=focus)
+
+    @router.get("/mindmap")
+    async def api_connected_mindmap(
+        request: Request,
+        focus: Optional[str] = Query(None),
+        include_all: bool = Query(False),
+    ):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            return build_connected_mindmap(db, user, focus=focus, include_all_notes=include_all)
+        finally:
+            db.close()
 
     # ---------------- Google Drive (Synced MyDrive_docs + Live OAuth) ----------------
 

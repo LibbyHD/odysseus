@@ -173,3 +173,47 @@ def test_agentic_chat_controls_navigation_obsidian_drive_and_triage(ws_client):
     assert "EVT-FINNLEY_CARE-" in r7.json()["reply"]
     events = ws_client.get("/api/libbyhd/events").json()["events"]
     assert len(events) == 1
+
+
+def test_connected_mindmap_unites_obsidian_people_rooms_and_drive(ws_client):
+    mm = ws_client.get("/api/workspace/mindmap", params={"focus": "Finnley"}).json()
+    assert mm["ok"] is True
+    kinds = {n["kind"] for n in mm["nodes"]}
+    assert {"hub", "person", "room", "drive", "note"}.issubset(kinds)
+    assert mm["stats"]["total_vault_notes"] == 3
+    assert len(mm["edges"]) >= 12
+    assert mm["focus_id"] is not None
+    assert len(mm["highlight_ids"]) >= 2
+
+
+def test_connectors_health_and_instant_proof_advocate_safe(ws_client):
+    # Seed one shareable event and one private do_not_send event
+    ws_client.post("/api/libbyhd/events", json={
+        "person_id": "USER-004",
+        "case_id": "FINNLEY_CARE",
+        "event_type": "feed",
+        "summary": "Finnley 45 min paced feed with mild regurgitation",
+        "verbatim_quote": "Took 45 minutes upright",
+        "source_status": "intake_reported",
+    })
+    ws_client.post("/api/libbyhd/events", json={
+        "person_id": "USER-004",
+        "case_id": "FINNLEY_CARE",
+        "event_type": "observation",
+        "summary": "Finnley private strategy memo do not share",
+        "source_status": "do_not_send",
+    })
+
+    pf = ws_client.get("/api/libbyhd/proof", params={"q": "Finnley", "advocate_safe": "true"}).json()
+    assert pf["ok"] is True
+    assert pf["total"] >= 2
+    assert all("private strategy memo" not in p["snippet"].lower() for p in pf["proofs"])
+    assert any(p["kind"] == "obsidian_note" for p in pf["proofs"])
+    assert any(p["kind"] == "ledger_event" for p in pf["proofs"])
+
+    conn = ws_client.get("/api/libbyhd/connectors").json()
+    assert conn["ok"] is True
+    assert conn["summary"]["total"] >= 6
+    ids = {c["id"] for c in conn["connectors"]}
+    assert {"obsidian", "mydrive_local", "ai_models", "google_photos_drive"}.issubset(ids)
+

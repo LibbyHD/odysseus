@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Libby Workspace — Obsidian · Google Drive · Odysseus</title>
+  <title>LibbyHD — Connected Mind Map · Obsidian · Drive · Advocate</title>
   <meta name="theme-color" content="#0d1016">
   <link rel="manifest" href="/static/manifest.json">
   <link rel="icon" href="/static/libby/libby-mark.svg" type="image/svg+xml">
@@ -12,72 +12,99 @@
 <body>
   <header class="topbar">
     <div class="tb-left">
-      <button id="toggle-left-btn" class="icon-btn" title="Toggle Explorer">☰</button>
-      <a class="brand" href="/home">
-        <img src="/static/libby/libby-mark.svg" alt="" width="30" height="30">
-        <span><strong>Libby</strong> <small>Obsidian · Drive · Odysseus</small></span>
+      <button id="toggle-left-btn" data-libby-id="ws-toggle-sidebar" class="icon-btn" title="Toggle Vault &amp; Drive Explorer">☰</button>
+      <a class="brand" href="/home" data-libby-id="ws-brand">
+        <img src="/static/libby/libby-mark.svg" alt="" width="32" height="32">
+        <span><strong>LibbyHD</strong> <small>Mind Map · Vault · Advocate</small></span>
       </a>
     </div>
 
-    <nav class="tb-views" aria-label="Workspace views">
-      <button class="v-tab active" data-view="note" data-libby-id="ws-tab-obsidian">📝 Obsidian</button>
-      <button class="v-tab" data-view="graph" data-libby-id="ws-tab-graph">✦ Graph</button>
-      <button class="v-tab" data-view="drive" data-libby-id="ws-tab-drive">📁 Drive</button>
-      <button class="v-tab" data-view="triage" data-libby-id="ws-tab-triage">📥 Triage <span id="tb-triage-badge" class="badge" hidden>0</span></button>
-      <button class="v-tab" data-view="handoff" data-libby-id="ws-tab-handoff">✋ Handoff</button>
-      <button class="v-tab" data-view="gallery" data-libby-id="ws-tab-gallery">🖼 Photos</button>
-      <button class="v-tab" data-view="command" data-libby-id="ws-tab-command">⚙ Command</button>
+    <nav class="tb-views" aria-label="Primary LibbyHD navigation">
+      <button class="v-tab active" data-view="graph" data-libby-id="nav-mindmap">✦ Mind Map</button>
+      <button class="v-tab" data-view="note" data-libby-id="nav-notes">📝 Notes</button>
+      <button class="v-tab" data-view="drive" data-libby-id="nav-drive">📁 Drive</button>
+      <button class="v-tab" data-view="advocate" data-libby-id="nav-advocate">🛡 Advocate</button>
+      <button class="v-tab" data-view="triage" data-libby-id="nav-triage">📥 Triage <span id="tb-triage-badge" class="badge" hidden>0</span></button>
+      <button class="v-tab" data-view="connectors" data-libby-id="nav-connectors">🔌 Connectors <span id="tb-conn-badge" class="badge-ok" hidden></span></button>
+      <button class="v-tab" data-view="gallery" data-libby-id="nav-photos">🖼 Photos</button>
+      <button class="v-tab" data-view="command" data-libby-id="nav-command">⚙ Command</button>
     </nav>
 
     <div class="tb-right">
-      <button id="hf-btn" class="hf-btn" aria-pressed="false" title="Continuous Hands-Free Voice Control">🎙 Hands-Free: Off</button>
-      <a class="icon-btn" href="/" title="Classic Full Odysseus Chat">💬</a>
+      <a class="nav-link-pill" href="/library" data-libby-id="nav-library">Library</a>
+      <a class="nav-link-pill gold" href="/" data-libby-id="nav-full-chat">Full Chat</a>
     </div>
   </header>
 
   <div class="workspace-grid" id="workspace-grid">
-    <!-- LEFT PANE: Unified Obsidian + Google Drive Explorer -->
+    <!-- LEFT PANE: Unified Obsidian Vault + Google Drive Explorer -->
     <aside class="pane pane-left" id="pane-left" aria-label="Vault and Drive Explorer">
       <div class="exp-switch">
-        <button class="exp-tab active" data-exp="obsidian">Obsidian Vault</button>
-        <button class="exp-tab" data-exp="drive">Google Drive</button>
+        <button class="exp-tab active" data-exp="obsidian" data-libby-id="exp-obsidian">Obsidian</button>
+        <button class="exp-tab" data-exp="drive" data-libby-id="exp-drive">Google Drive</button>
       </div>
 
-      <!-- Obsidian Sidebar -->
       <div id="exp-obsidian" class="exp-body">
         <div class="exp-tools">
-          <input id="vault-filter" type="search" placeholder="Filter or search notes…">
-          <button id="new-note-btn" class="mini-btn" title="New Markdown Note">+ Note</button>
+          <input id="vault-filter" data-libby-id="vault-filter" type="search" placeholder="Filter notes…">
+          <button id="new-note-btn" data-libby-id="new-note-btn" class="mini-btn" title="New Markdown Note">+ Note</button>
         </div>
         <div id="vault-meta" class="exp-meta">Loading vault…</div>
         <div id="vault-tree" class="tree-scroll"></div>
       </div>
 
-      <!-- Drive Sidebar -->
       <div id="exp-drive" class="exp-body" hidden>
         <div class="exp-tools">
-          <input id="drive-search" type="search" placeholder="Search MyDrive files…">
-          <button id="drive-search-btn" class="mini-btn">Go</button>
+          <input id="drive-search" data-libby-id="drive-search" type="search" placeholder="Search MyDrive files…">
+          <button id="drive-search-btn" data-libby-id="drive-search-btn" class="mini-btn">Go</button>
         </div>
         <div class="drive-source-row">
           <button class="src-chip active" data-droot="local">Synced MyDrive</button>
-          <button class="src-chip" data-droot="cloud">Live Google Drive</button>
+          <button class="src-chip" data-droot="cloud">Live Drive</button>
         </div>
         <div id="drive-sidebar-meta" class="exp-meta">MyDrive_docs (read-only)</div>
         <div id="drive-sidebar-list" class="tree-scroll"></div>
       </div>
     </aside>
 
-    <!-- CENTER PANE: Live Canvas (Obsidian Note / Real Graph / Drive Preview / Triage / Handoff / Gallery / Command) -->
+    <!-- MAIN CANVAS (Full Width — Floating Libby Chat Widget + Flag Button sit cleanly over top!) -->
     <main class="pane pane-center" id="pane-center">
       <div class="center-bar">
-        <button id="nav-back-btn" class="mini-btn" title="Go Back">←</button>
-        <div id="center-crumb" class="crumb">FAMILYOS_KNOWLEDGE_GRAPH</div>
+        <button id="nav-back-btn" data-libby-id="nav-back" class="mini-btn" title="Go Back">←</button>
+        <div id="center-crumb" class="crumb">LibbyHD Connected Mind Map</div>
         <div class="center-actions" id="center-actions"></div>
       </div>
 
-      <!-- View 1: Obsidian Note Reader & Live Editor -->
-      <section id="view-note" class="center-view">
+      <!-- View 1: Complete Connected Obsidian + LibbyHD Mind Map (Default View!) -->
+      <section id="view-graph" class="center-view">
+        <div class="graph-bar">
+          <input id="graph-focus-input" data-libby-id="mindmap-focus-input" type="search" placeholder="Focus mind map on person, case, or note (e.g. Finnley, ODSP, Rogers, SSAH)…">
+          <button id="graph-focus-btn" data-libby-id="mindmap-focus-btn" class="mini-btn primary">Focus</button>
+          <button id="graph-reset-btn" data-libby-id="mindmap-reset-btn" class="mini-btn">Reset</button>
+          <div class="graph-chips">
+            <button class="g-chip active" data-gkind="all">All</button>
+            <button class="g-chip" data-gkind="core">People &amp; Rooms</button>
+            <button class="g-chip" data-gkind="note">Obsidian Notes</button>
+            <button class="g-chip" data-gkind="drive">Drive</button>
+            <button class="g-chip" id="graph-all-toggle" data-all="0" title="Load all 1,000+ Obsidian notes">All Vault Notes</button>
+          </div>
+          <span id="graph-stats" class="muted"></span>
+        </div>
+        <div class="graph-stage">
+          <canvas id="obsidian-graph-canvas"></canvas>
+          <div id="graph-tooltip" class="graph-tip" hidden></div>
+          <div class="graph-legend">
+            <span><i style="background:#e8b25c"></i> Hub / Matthew</span>
+            <span><i style="background:#7fb2e6"></i> Callum (A)</span>
+            <span><i style="background:#c9a0e8"></i> Finnley (B) / Cases</span>
+            <span><i style="background:#5cc8b0"></i> Kellsie / Drive</span>
+            <span class="muted">Scroll to zoom · Drag background to pan · Drag nodes · Click node to open</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 2: Obsidian Note Reader & Live Editor -->
+      <section id="view-note" class="center-view" hidden>
         <div id="note-frontmatter" class="fm-bar" hidden></div>
         <article id="note-rendered" class="md-doc"></article>
         <div id="note-editor-wrap" class="editor-wrap" hidden>
@@ -87,20 +114,6 @@
           <div class="bl-head">Backlinks &amp; Linked Mentions</div>
           <div id="note-backlinks-list" class="bl-list"></div>
         </footer>
-      </section>
-
-      <!-- View 2: Real Obsidian [[Wikilink]] Graph -->
-      <section id="view-graph" class="center-view" hidden>
-        <div class="graph-bar">
-          <input id="graph-focus-input" type="search" placeholder="Focus graph on note or topic (e.g. Finnley, ODSP, Rogers)…">
-          <button id="graph-focus-btn" class="mini-btn">Focus</button>
-          <button id="graph-reset-btn" class="mini-btn">All Notes</button>
-          <span id="graph-stats" class="muted"></span>
-        </div>
-        <div class="graph-stage">
-          <canvas id="obsidian-graph-canvas"></canvas>
-          <div id="graph-tooltip" class="graph-tip" hidden></div>
-        </div>
       </section>
 
       <!-- View 3: Google Drive Browser & In-Pane File Preview -->
@@ -114,99 +127,91 @@
             <div id="drive-main-list" class="drive-items"></div>
           </div>
           <div class="drive-preview-col" id="drive-preview">
-            <div class="empty-state">Select any file from Google Drive / MyDrive_docs (PDF, DOCX, Markdown, Image, or Audio recording) to preview it right here, or ask Libby in Chat to find and open it.</div>
+            <div class="empty-state">Select any file from Google Drive / MyDrive_docs (PDF, DOCX, Markdown, Image, or Audio recording) to preview it right here.</div>
           </div>
         </div>
       </section>
 
-      <!-- View 4: Triage Queue -->
+      <!-- View 4: Beside-Me Advocate Presenter Mode + Instant Proof Finder -->
+      <section id="view-advocate" class="center-view" hidden>
+        <div class="view-pad">
+          <div class="adv-top">
+            <div class="handoff-tabs">
+              <button class="hf-tab active" data-hmode="matthew_advocacy" data-libby-id="adv-matthew">Matthew · Advocacy / OBIA</button>
+              <button class="hf-tab" data-hmode="finnley_clinic" data-libby-id="adv-finnley">Finnley · Clinic (Baby B)</button>
+              <button class="hf-tab" data-hmode="callum_clinic" data-libby-id="adv-callum">Callum · Clinic (Baby A)</button>
+              <button class="hf-tab" data-hmode="kellsie_relief" data-libby-id="adv-kellsie">Kellsie · Coverage &amp; Relief</button>
+            </div>
+            <div class="adv-btns">
+              <button id="adv-speak-btn" data-libby-id="adv-speak" class="mini-btn primary">🔊 Speak for Me</button>
+              <button id="print-handoff-btn" data-libby-id="adv-print" class="mini-btn">🖨 Print / PDF</button>
+            </div>
+          </div>
+
+          <div class="adv-shield">
+            <strong>Privacy Shield Active:</strong> <code>do_not_send</code> records are stripped automatically. Callum (USER-003) and Finnley (USER-004) are never merged. Unverified items stay labeled <code>required_to_confirm</code>.
+          </div>
+
+          <div id="handoff-card" class="handoff-card"></div>
+
+          <div class="proof-box">
+            <div class="proof-head">
+              <h3>Instant Primary Proof &amp; Artifact Finder</h3>
+              <span class="muted">Pulls verified Obsidian notes, Drive PDFs/DOCX/audio, Ledger quotes &amp; OCR photos in 1 tap</span>
+            </div>
+            <div class="proof-bar">
+              <input id="proof-query" data-libby-id="adv-proof-query" type="search" placeholder="Find proof for… e.g. SSAH, Finnley feeding, ODSP, Rogers, Propranolol">
+              <button id="proof-search-btn" data-libby-id="adv-proof-btn" class="mini-btn primary">Find Proof</button>
+            </div>
+            <div class="proof-quick">
+              <button class="pq-chip" data-pq="SSAH">SSAH</button>
+              <button class="pq-chip" data-pq="Finnley care">Finnley Care</button>
+              <button class="pq-chip" data-pq="ODSP">ODSP</button>
+              <button class="pq-chip" data-pq="Rogers">Rogers</button>
+              <button class="pq-chip" data-pq="Formula">Formula</button>
+            </div>
+            <div id="proof-results" class="proof-results"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 5: Triage Queue -->
       <section id="view-triage" class="center-view" hidden>
         <div class="view-pad">
           <div class="sec-row">
-            <h2>Triage Queue · Proposed Actions</h2>
+            <h2>Triage Queue · Capture First, Confirm Later</h2>
             <span class="muted">Nothing mutates your Event Ledger until you confirm. Corrections teach Libby automatically.</span>
           </div>
+          <form id="quick-triage-form" class="triage-drop">
+            <input id="quick-triage-input" data-libby-id="triage-input" type="text" placeholder="Drop a messy note here… e.g. “Finnley took 45 min paced feed and paid $12 parking”">
+            <button type="submit" data-libby-id="triage-route-btn" class="mini-btn primary">Route to Triage →</button>
+          </form>
           <div id="triage-cards" class="triage-cards"></div>
         </div>
       </section>
 
-      <!-- View 5: Nonverbal Handoff (Printable / Calm) -->
-      <section id="view-handoff" class="center-view" hidden>
+      <!-- View 6: Live Connectors & Integrations Health -->
+      <section id="view-connectors" class="center-view" hidden>
         <div class="view-pad">
-          <div class="handoff-tabs">
-            <button class="hf-tab active" data-hmode="matthew_advocacy">Matthew · Advocacy / OBIA</button>
-            <button class="hf-tab" data-hmode="finnley_clinic">Finnley · Clinic (Baby B)</button>
-            <button class="hf-tab" data-hmode="callum_clinic">Callum · Clinic (Baby A)</button>
-            <button class="hf-tab" data-hmode="kellsie_relief">Kellsie · Coverage &amp; Relief</button>
-            <button id="print-handoff-btn" class="mini-btn" style="margin-left:auto;">🖨 Print / Save PDF</button>
+          <div class="sec-row">
+            <h2>Connectors &amp; Integrations Status</h2>
+            <button id="refresh-connectors-btn" data-libby-id="refresh-connectors" class="mini-btn">↻ Refresh Live Check</button>
           </div>
-          <div id="handoff-card" class="handoff-card"></div>
+          <p class="muted" style="margin-top:0;">Live status of every data source, AI model, Google service, and remote access tunnel powering LibbyHD.</p>
+          <div id="connectors-grid" class="connectors-grid"><p class="muted">Checking connectors…</p></div>
         </div>
       </section>
 
-      <!-- View 6: Embedded Gallery (Photos & Cloud) -->
+      <!-- View 7: Embedded Photos & Cloud -->
       <section id="view-gallery" class="center-view view-frame" hidden>
         <iframe id="frame-gallery" title="Photos and Cloud Gallery" src="about:blank"></iframe>
       </section>
 
-      <!-- View 7: Embedded Command Center (Care Ratios, Ledger, Packet Builder, Witness Bench) -->
+      <!-- View 8: Embedded Command Center -->
       <section id="view-command" class="center-view view-frame" hidden>
         <iframe id="frame-command" title="LibbyHD Command Center" src="about:blank"></iframe>
       </section>
     </main>
-
-    <!-- RIGHT PANE: Persistent Agentic Libby Chat + Continuous Hands-Free Voice -->
-    <aside class="pane pane-right" id="pane-right" aria-label="Libby Chat Controller">
-      <div class="chat-head">
-        <div>
-          <strong>Libby Chat</strong>
-          <div id="chat-ctx-pill" class="ctx-pill">Context: Ready</div>
-        </div>
-        <button id="chat-clear-btn" class="mini-btn" title="Clear chat">Clear</button>
-      </div>
-
-      <div id="hf-live-bar" class="hf-live-bar" hidden>
-        <span class="hf-dot"></span>
-        <span id="hf-live-text">Listening hands-free…</span>
-      </div>
-
-      <div id="chat-messages" class="chat-messages">
-        <div class="msg msg-bot">
-          <div class="msg-body">
-            I'm connected to your <strong>Obsidian Vault</strong>, <strong>Google Drive</strong>, and <strong>LibbyHD Ledger</strong> — and I can navigate this workspace for you.<br><br>
-            Try typing or speaking hands-free:
-            <ul>
-              <li><em>“Open Finnley SVT”</em> or <em>“Open NOW”</em></li>
-              <li><em>“Show graph for ODSP”</em></li>
-              <li><em>“Find Rogers audio on Drive”</em></li>
-              <li><em>“Add a note to this page: …”</em></li>
-              <li><em>“Log Finnley 40 min paced feed”</em> → <em>“confirm”</em></li>
-            </ul>
-          </div>
-        </div>
-      </div>
-
-      <div class="quick-prompts">
-        <button class="qp" data-q="Open NOW">Open NOW</button>
-        <button class="qp" data-q="Show graph for Finnley">Finnley Graph</button>
-        <button class="qp" data-q="Find Rogers on Drive">Drive: Rogers</button>
-        <button class="qp" data-q="Open Nonverbal Handoff for Finnley">Finnley Handoff</button>
-      </div>
-
-      <form id="chat-form" class="chat-form">
-        <div id="chat-drop-hint" class="drop-hint" hidden>Drop screenshot / photo / file to route into Triage</div>
-        <textarea id="chat-input" rows="2" placeholder="Ask Libby or tell me where to go… (drop files here too)"></textarea>
-        <div class="chat-bar">
-          <div class="chat-bar-left">
-            <button type="button" id="chat-mic-btn" class="mini-btn" title="One-shot dictate">🎙</button>
-            <label class="mini-btn" title="Attach screenshot/file to Triage">
-              📎<input id="chat-file-input" type="file" accept="image/*,.pdf,.txt,.md,.mp3,.m4a,.wav" hidden>
-            </label>
-          </div>
-          <button type="submit" id="chat-send-btn" class="send-btn">Send ↵</button>
-        </div>
-      </form>
-    </aside>
   </div>
 
   <div id="ws-toast" class="toast" hidden></div>

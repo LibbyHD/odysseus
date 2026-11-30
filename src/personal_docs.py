@@ -220,7 +220,7 @@ def _string_list(values) -> list[str]:
 class PersonalDocsManager:
     """Manager class for personal document indexing and retrieval."""
 
-    def __init__(self, personal_dir: str, rag_manager=None):
+    def __init__(self, personal_dir: str, rag_manager=None, *, defer_refresh: bool = False):
         self.personal_dir = personal_dir
         self.rag_manager = rag_manager
         self.index = []
@@ -230,7 +230,21 @@ class PersonalDocsManager:
         self._excluded_file = os.path.join(personal_dir, "excluded_files.json")
         self.load_directories()
         self._load_excluded()
-        self.refresh_index()
+        if defer_refresh:
+            import threading
+            threading.Thread(
+                target=self._safe_background_refresh,
+                name="personal-docs-refresh",
+                daemon=True,
+            ).start()
+        else:
+            self.refresh_index()
+
+    def _safe_background_refresh(self):
+        try:
+            self.refresh_index()
+        except Exception as e:
+            logger.error(f"Background personal_docs refresh failed: {e}")
 
     def load_directories(self):
         """Load the list of indexed directories from persistent storage."""

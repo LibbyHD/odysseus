@@ -28,8 +28,10 @@ from services.libby_agent_control import (
     agent_move_file,
     agent_read_file,
     agent_write_file,
+    check_connectors_health,
     create_feedback_item,
     export_feedback_markdown,
+    find_instant_proofs,
     get_approved_folders,
     get_feedback_dir,
     list_feedback_items,
@@ -904,6 +906,29 @@ def setup_libbyhd_routes() -> APIRouter:
             raise HTTPException(404, str(exc))
         except ValueError as exc:
             raise HTTPException(400, str(exc))
+        finally:
+            db.close()
+
+    @router.get("/connectors")
+    async def libbyhd_connectors_health(request: Request):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            return check_connectors_health(db, user)
+        finally:
+            db.close()
+
+    @router.get("/proof")
+    async def libbyhd_instant_proof(
+        request: Request,
+        q: str = Query(""),
+        advocate_safe: bool = Query(True),
+        limit: int = Query(6, ge=1, le=20),
+    ):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            return find_instant_proofs(db, user, q, advocate_safe=advocate_safe, limit=limit)
         finally:
             db.close()
 

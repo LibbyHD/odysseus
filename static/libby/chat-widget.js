@@ -238,11 +238,12 @@
         <textarea class="libby-cw-input" id="libby-cw-input" rows="2" placeholder="Message Libby…"></textarea>
         <div class="libby-cw-bar">
           <div class="libby-cw-bar-left">
+            <button type="button" class="libby-cw-tool-btn" id="libby-cw-voice" title="Hands-free voice input" aria-pressed="false">🎙</button>
+            <button type="button" class="libby-cw-tool-btn" id="libby-cw-proof" title="Find primary source proof">Proof</button>
             <label class="libby-cw-attach-btn" title="Attach file">
               Attach
               <input type="file" id="libby-cw-file-input" multiple hidden>
             </label>
-            <span class="libby-cw-hint">Ctrl+/ · Ctrl+Shift+F</span>
           </div>
           <button type="submit" class="libby-cw-send-btn" id="libby-cw-send">Send</button>
         </div>
@@ -303,6 +304,8 @@
   const form = root.querySelector('#libby-cw-form');
   const input = root.querySelector('#libby-cw-input');
   const fileInput = root.querySelector('#libby-cw-file-input');
+  const voiceBtn = root.querySelector('#libby-cw-voice');
+  const proofBtn = root.querySelector('#libby-cw-proof');
   const sendBtn = root.querySelector('#libby-cw-send');
   const resizeHandle = root.querySelector('#libby-cw-resize');
 
@@ -1584,12 +1587,104 @@
     }
   }
 
+  /* ---------- Instant Proof Lookup & Hands-Free Voice inside Floating Chat ---------- */
+  async function runWidgetProofLookup(rawQuery) {
+    const q = String(rawQuery || '').trim();
+    if (!q) { input.focus(); return; }
+    appendActionLine(`🔍 Pulling verified proof for “${q}”…`);
+    try {
+      const res = await fetch(`/api/libbyhd/proof?q=${encodeURIComponent(q)}&advocate_safe=true&limit=5`, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(`Proof search failed (${res.status})`);
+      const data = await res.json();
+      const proofs = data.proofs || [];
+      if (!proofs.length) {
+        appendActionLine(`No primary proof matched “${q}” (required_to_confirm).`, { warn: true });
+        return;
+      }
+      for (const p of proofs.slice(0, 5)) {
+        const card = document.createElement('div');
+        card.className = 'libby-cw-proof-card';
+        card.innerHTML = `
+          <strong>${esc(p.title)}</strong>
+          <span>${esc(p.snippet || '')} · <em>[${esc(p.source_status)}]</em></span>
+          <button type="button">Open Proof →</button>
+        `;
+        card.querySelector('button').addEventListener('click', () => {
+          if (typeof window.__libbyWorkspaceRunAction === 'function' && p.open_action) {
+            window.__libbyWorkspaceRunAction(p.open_action);
+          } else {
+            window.location.assign('/home');
+          }
+        });
+        msgListEl.appendChild(card);
+      }
+      msgListEl.scrollTop = msgListEl.scrollHeight;
+    } catch (err) {
+      appendActionLine(err?.message || 'Proof lookup failed', { warn: true });
+    }
+  }
+
+  proofBtn?.addEventListener('click', () => {
+    const q = input.value.trim();
+    if (!q) {
+      input.value = '/proof ';
+      input.focus();
+      return;
+    }
+    input.value = '';
+    runWidgetProofLookup(q.replace(/^\/proof\s*/i, ''));
+  });
+
+  let voiceRec = null;
+  let voiceListening = false;
+  voiceBtn?.addEventListener('click', () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      appendActionLine('Voice dictation requires Chrome or Edge.', { warn: true });
+      return;
+    }
+    if (voiceListening && voiceRec) {
+      voiceListening = false;
+      try { voiceRec.stop(); } catch (_) {}
+      voiceBtn.classList.remove('active');
+      voiceBtn.setAttribute('aria-pressed', 'false');
+      return;
+    }
+    voiceRec = new SR();
+    voiceRec.lang = 'en-CA';
+    voiceRec.interimResults = false;
+    voiceListening = true;
+    voiceBtn.classList.add('active');
+    voiceBtn.setAttribute('aria-pressed', 'true');
+    voiceRec.onresult = (ev) => {
+      const spoken = (ev.results?.[0]?.[0]?.transcript || '').trim();
+      if (!spoken) return;
+      if (/^(?:find proof|proof|show proof)\s+/i.test(spoken)) {
+        runWidgetProofLookup(spoken.replace(/^(?:find proof|proof|show proof)\s+/i, ''));
+      } else {
+        sendMessage(spoken);
+      }
+    };
+    const cleanup = () => {
+      voiceListening = false;
+      voiceBtn.classList.remove('active');
+      voiceBtn.setAttribute('aria-pressed', 'false');
+    };
+    voiceRec.onend = cleanup;
+    voiceRec.onerror = cleanup;
+    try { voiceRec.start(); } catch (_) { cleanup(); }
+  });
+
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     if (streaming || agentRunning) { stopAll(); return; }
     const text = input.value;
     if (!text.trim() && !pendingFiles.length) return;
     input.value = '';
+    if (/^\/proof\s+/i.test(text.trim())) {
+      runWidgetProofLookup(text.trim().replace(/^\/proof\s+/i, ''));
+      return;
+    }
     sendMessage(text);
   });
 

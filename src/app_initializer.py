@@ -81,7 +81,7 @@ def initialize_managers(base_dir: str, rag_manager=None) -> Dict[str, Any]:
     upload_handler = UploadHandler(base_dir, UPLOAD_DIR)
     session_manager.upload_handler = upload_handler
     set_upload_handler(upload_handler)
-    personal_docs_manager = PersonalDocsManager(PERSONAL_DIR, rag_manager)
+    personal_docs_manager = PersonalDocsManager(PERSONAL_DIR, rag_manager, defer_refresh=True)
     api_key_manager = APIKeyManager(DATA_DIR)
     preset_manager = PresetManager(DATA_DIR)
 
