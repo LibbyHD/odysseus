@@ -475,6 +475,83 @@ class GoogleMediaConnection(TimestampMixin, Base):
     )
 
 
+class LibbyEvent(TimestampMixin, Base):
+    """LibbyHD Layer 4 Event & Care Observation Ledger (SOUL.md Rules 1-5).
+
+    Strictly separates individuals (USER-001 Matthew, USER-002 Kellsie,
+    USER-003 Callum [Baby A · left], USER-004 Finnley [Baby B · right]).
+    """
+    __tablename__ = "libby_events"
+
+    id               = Column(String, primary_key=True, index=True)
+    event_id         = Column(String(64), nullable=False, unique=True, index=True)
+    owner            = Column(String, nullable=True, index=True)
+    person_id        = Column(String(32), nullable=False, index=True)  # USER-001..USER-004 | HOUSEHOLD
+    case_id          = Column(String(64), nullable=False, index=True)
+    occurred_at      = Column(DateTime, nullable=False, index=True)
+    event_type       = Column(String(40), nullable=False, default="observation")
+    contact          = Column(String, nullable=True, default="")
+    summary          = Column(Text, nullable=False, default="")
+    verbatim_quote   = Column(Text, nullable=True, default="")         # Rule 5: preserved verbatim
+    source_id        = Column(String(64), nullable=True, default="")
+    source_status    = Column(String(48), nullable=False, default="intake_reported")
+    sme_assigned     = Column(String(64), nullable=False, default="SME_Libby")
+    review_status    = Column(String(32), nullable=False, default="captured")  # captured|processed|reviewed|approved|closed
+    reviewer         = Column(String(64), nullable=True)
+    approver         = Column(String(64), nullable=True)
+    reviewed_at      = Column(DateTime, nullable=True)
+    approved_at      = Column(DateTime, nullable=True)
+    duration_minutes = Column(Integer, nullable=True)                  # Feed / care / appointment duration
+    care_flags       = Column(Text, nullable=True, default="{}")       # JSON flags (choking, regurgitation, svt, feed_ml, coverage)
+    notes            = Column(Text, nullable=True, default="")
+    is_active        = Column(Boolean, default=True, nullable=False)
+
+
+class LibbyCostRecord(TimestampMixin, Base):
+    """LibbyHD Layer 5 Cost & Burden Ledger (SOUL.md Rule 3).
+
+    Created automatically for every LibbyEvent. Unknown cost is never 0 —
+    unknown numeric fields remain NULL and impact/proof fields default to
+    'required_to_confirm'.
+    """
+    __tablename__ = "libby_cost_records"
+
+    id               = Column(String, primary_key=True, index=True)
+    cost_id          = Column(String(64), nullable=False, unique=True, index=True)
+    event_id         = Column(String(64), nullable=False, index=True)
+    owner            = Column(String, nullable=True, index=True)
+    case_id          = Column(String(64), nullable=False, index=True)
+    person_id        = Column(String(32), nullable=False, index=True)
+    cost_type        = Column(String(40), nullable=False, default="caregiver")
+    money_amount     = Column(Float, nullable=True)
+    time_minutes     = Column(Integer, nullable=True)
+    travel_km        = Column(Float, nullable=True)
+    parking_amount   = Column(Float, nullable=True)
+    pain_impact      = Column(String(32), nullable=False, default="required_to_confirm")
+    fatigue_impact   = Column(String(32), nullable=False, default="required_to_confirm")
+    sleep_impact     = Column(String(32), nullable=False, default="required_to_confirm")
+    meal_impact      = Column(String(32), nullable=False, default="required_to_confirm")
+    caregiver_impact = Column(String(64), nullable=False, default="required_to_confirm")
+    proof_status     = Column(String(48), nullable=False, default="required_to_confirm")
+    sme_assigned     = Column(String(64), nullable=False, default="SME_Libby")
+    notes            = Column(Text, nullable=True, default="")
+
+
+class LibbyAuditLog(Base):
+    """LibbyHD Rule 2 & Rule 6 immutable audit & export consent log."""
+    __tablename__ = "libby_audit_logs"
+
+    id          = Column(String, primary_key=True, index=True)
+    owner       = Column(String, nullable=True, index=True)
+    target_type = Column(String(32), nullable=False, index=True)  # event | cost | packet_export
+    target_id   = Column(String(64), nullable=False, index=True)
+    action      = Column(String(40), nullable=False)
+    actor       = Column(String(64), nullable=False, default="Matthew")
+    reason      = Column(Text, nullable=True, default="")
+    meta_json   = Column(Text, nullable=True, default="{}")
+    created_at  = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class EmailAccount(TimestampMixin, Base):
     """A configured IMAP/SMTP account. Supports multiple accounts per user —
     exactly one row per owner has is_default=True.

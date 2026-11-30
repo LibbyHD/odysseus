@@ -1,48 +1,30 @@
 # Libby: the LibbyHD edition of Odysseus
 
-This fork adds a thin LibbyHD layer on top of upstream Odysseus. Everything
-else is unchanged, so upstream fixes keep merging cleanly. Odysseus is
-AGPL-3.0; keep `LICENSE` and the upstream credits.
+This fork adds a thin, modular **LibbyHD** layer on top of upstream Odysseus so
+upstream fixes keep merging cleanly. Odysseus is AGPL-3.0; keep `LICENSE` and
+upstream credits intact.
 
-## What the layer changes
+## What the LibbyHD layer adds
 
 | Area | Files |
 | --- | --- |
-| Home board at `/home` (Now, Today, Family, Inbox, To do, Connections, status strip) | `static/libby/*`, one route in `app.py` |
-| Name "Libby", sign-in page, app icon start page | `static/index.html`, `static/login.html`, `static/manifest.json` |
-| Default theme `libby` (ink + gold) and sans font | `static/js/theme.js`, `static/css/00-tokens.css` |
-| "Libby" assistant persona (family rules: cite sources, never merge the boys, ask before acting) | `static/js/presets.js` |
-| `/?ask=` pre-fills chat from the board; `/?libby=models` and `/?libby=connectors` open Settings | `static/app.js` |
+| LifeOS Home Board at `/home` (Person View switcher, One-Tap + Voice Capture, Now + Urgent Graph Queue, Today, Callum vs. Finnley separate stats + auto care ratio, Inbox + Waiting On, Interactive To-Dos, Photos & Cloud status, TV-remote/arrow-key nav) | `static/libby/home.*`, `app.py` |
+| LibbyHD Command Center at `/libbyhd` (Live FamilyOS Knowledge Graph Queues & Cases, Callum vs. Finnley Separate Care & Feed Timers/Ratios, Event & Cost/Burden Ledger with multi-level review + audit trail, Rule 6 5-point gated Clinician/Caseworker Packet Builder) | `static/libby/command.*`, `services/libbyhd_service.py`, `routes/libbyhd_routes.py`, `core/database.py` |
+| Gallery Cloud, Search & Share (Google Photos Picker API, Google Drive Bridge, Google Takeout `.zip`/folder importer with JSON sidecars, Immich CLIP connector, local RapidOCR + hybrid semantic search, public & password-protected `/share/gallery/{token}` links) | `services/google_media.py`, `routes/gallery_media_routes.py`, `static/js/galleryIntegrations.js`, `static/js/gallery.js` |
+| Libby branding, ink+gold theme & SOUL.md-aligned Libby persona | `static/index.html`, `static/login.html`, `static/manifest.json`, `static/js/presets.js`, `static/js/theme.js` |
 
-The board only reads this server's own APIs. A source that fails shows
-"could not load", never an empty list. It has no sample data.
+## Governance Rules Enforced in Code
 
-## Run it on your computer
+- **Strict Twin Separation:** Callum (`USER-003`, Baby A · left) and Finnley (`USER-004`, Baby B · right) are stored and calculated separately; API validation rejects merged `"twins"` / `"both"` records.
+- **Rule 3 (Cost/Burden by Default):** Every captured `EVT-*` record automatically creates a paired `COST-*` record where unknown costs remain `NULL` / `required_to_confirm` (never `$0`).
+- **Rule 4 & 5 (Source Discipline & Verbatim Quotes):** Every record carries an explicit source status (`source_supported`, `intake_reported`, `required_to_confirm`, `do_not_send`, etc.) and preserves severity language verbatim.
+- **Rule 6 & 7 (Approval Gate & Privacy):** External packet export requires all 5 approval gate checks (`sme_reviewed`, `sources_verified`, `approver_signed`, `redaction_checked`, `consent_granted`), automatically strips `do_not_send` records, and logs an immutable `LibbyAuditLog` entry.
 
-Same as upstream (see `README.md`), then open `http://localhost:7000/home`
-(or the port you set with `APP_PORT`). On a phone or tablet, "Add to Home
-Screen" opens straight to the board.
+## Running & Testing
 
-## Connect things (each takes a minute, all free)
-
-1. **Gemini.** Get a free key at aistudio.google.com, then type
-   `/setup gemini <your key>` in chat. The key is stored by the app, never in code.
-2. **Cloudflare Workers AI** (optional, free daily allowance). Settings →
-   Added models → add an OpenAI-compatible endpoint with URL
-   `https://api.cloudflare.com/client/v4/accounts/<account id>/ai/v1` and a
-   Workers AI API token.
-3. **Gmail.** In `.env`, set `GOOGLE_OAUTH_CLIENT_ID` and
-   `GOOGLE_OAUTH_CLIENT_SECRET` from the "Life OS web" client, and add
-   `http://localhost:7000/api/email/oauth/google/callback` as a redirect URI on
-   that client. Then Email → add account → Connect with Google.
-4. **Google Drive.** Settings → Integrations → add a Google Drive MCP server.
-   Not wired up yet: this is the next step of the plan.
-
-## Keeping up with upstream
-
-```sh
-git remote add upstream https://github.com/odysseus-dev/odysseus.git
-git fetch upstream && git merge upstream/dev
-```
-
-Conflicts, if any, will be in the small set of files listed above.
+- **Live Libby (managed on Kellsie-Laptop):** `http://localhost:7000/home` and `http://localhost:7000/libbyhd`
+- **Dev / test server port:** Always use **port `7001`** (`APP_PORT=7001`) so port `7000` stays reserved for live Libby.
+- **Tests:**
+  ```sh
+  venv/Scripts/python.exe -m pytest tests/test_gallery_google_media.py tests/test_libbyhd_command.py -v
+  ```

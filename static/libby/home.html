@@ -20,6 +20,15 @@
         <span class="brand-sub">LifeOS · LibbyHD</span>
       </span>
     </a>
+
+    <div class="person-switch" role="tablist" aria-label="Person view">
+      <button class="ps-btn active" data-person="HOUSEHOLD" data-focus role="tab" aria-selected="true">Household</button>
+      <button class="ps-btn" data-person="USER-001" data-focus role="tab" aria-selected="false">Matthew</button>
+      <button class="ps-btn" data-person="USER-002" data-focus role="tab" aria-selected="false">Kellsie</button>
+      <button class="ps-btn ps-a" data-person="USER-003" data-focus role="tab" aria-selected="false">Callum · A</button>
+      <button class="ps-btn ps-b" data-person="USER-004" data-focus role="tab" aria-selected="false">Finnley · B</button>
+    </div>
+
     <div class="clock" aria-live="off">
       <span class="clock-time" id="clock-time">--:--</span>
       <span class="clock-date" id="clock-date"></span>
@@ -30,10 +39,29 @@
     </div>
   </header>
 
+  <section class="action-bar" aria-label="Quick capture and search">
+    <div class="capture-pills">
+      <button class="cap-btn cap-a" id="cap-callum-feed" data-focus>+ Callum Feed</button>
+      <button class="cap-btn cap-b" id="cap-finnley-feed" data-focus>+ Finnley Feed / Care</button>
+      <button class="cap-btn cap-gold" id="cap-voice-note" data-focus>🎙 Voice / Quote</button>
+      <button class="cap-btn" id="cap-cost-log" data-focus>+ Call / Cost</button>
+      <a class="cap-btn cap-cmd" href="/libbyhd" data-focus>Command Center →</a>
+    </div>
+    <div class="omni-wrap">
+      <input id="omni-search" type="search" autocomplete="off"
+             placeholder="Search Drive graph, OCR photos, events…" data-focus>
+      <div id="omni-results" class="omni-results" hidden></div>
+    </div>
+  </section>
+
   <main id="board" class="board">
     <section class="card card-now" aria-labelledby="now-h">
-      <h2 id="now-h" class="card-h">Now</h2>
+      <h2 id="now-h" class="card-h">
+        <span id="now-heading-label">Now</span>
+        <a class="card-link" href="/libbyhd" data-focus>Open Queues</a>
+      </h2>
       <div id="now-body" class="now-body"><p class="muted">Loading your day…</p></div>
+      <div id="urgent-strip" class="urgent-strip" hidden></div>
       <form class="ask" id="ask-form" action="/" method="get">
         <label for="ask-input" class="ask-label">Ask Libby</label>
         <div class="ask-row">
@@ -50,41 +78,63 @@
     </section>
 
     <section class="card card-family" aria-labelledby="family-h">
-      <h2 id="family-h" class="card-h">Family</h2>
+      <h2 id="family-h" class="card-h">
+        Family
+        <span id="care-ratio-pill" class="ratio-pill" hidden></span>
+        <a class="card-link" href="/libbyhd#care" data-focus>Care Log</a>
+      </h2>
       <div class="family">
         <a class="kid kid-a" href="https://callum.libbyhd.org" data-focus rel="noopener">
-          <span class="kid-side">A · left</span>
+          <span class="kid-side">A · left · USER-003</span>
           <span class="kid-name">Callum</span>
+          <span class="kid-stat" id="callum-stat">Separate record</span>
           <span class="kid-go">Open CallumOS</span>
         </a>
         <a class="kid kid-b" href="https://finnley.libbyhd.org" data-focus rel="noopener">
-          <span class="kid-side">B · right</span>
+          <span class="kid-side">B · right · USER-004</span>
           <span class="kid-name">Finnley</span>
+          <span class="kid-stat" id="finnley-stat">Separate record</span>
           <span class="kid-go">Open FinnleyOS</span>
         </a>
       </div>
-      <a class="household" href="https://familyos.libbyhd.org" data-focus rel="noopener">Household view · FamilyOS</a>
+      <div class="family-foot">
+        <a class="household" href="https://familyos.libbyhd.org" data-focus rel="noopener">Household view · FamilyOS</a>
+        <a class="household" href="/libbyhd#packets" data-focus>Clinician Packet →</a>
+      </div>
     </section>
 
     <section class="card card-inbox" aria-labelledby="inbox-h">
       <h2 id="inbox-h" class="card-h">Inbox <a class="card-link" href="/email" data-focus>Email</a></h2>
       <div id="inbox-body"><p class="muted">Loading…</p></div>
+      <div id="waiting-strip" class="waiting-strip" hidden></div>
     </section>
 
     <section class="card card-todo" aria-labelledby="todo-h">
       <h2 id="todo-h" class="card-h">To do <a class="card-link" href="/notes" data-focus>Notes</a></h2>
       <ul id="todo-list" class="todo"><li class="muted">Loading…</li></ul>
+      <form class="quick-todo" id="quick-todo-form">
+        <input id="quick-todo-input" type="text" placeholder="Quick add to-do…" autocomplete="off" data-focus>
+        <button type="submit" data-focus>Add</button>
+      </form>
     </section>
 
-    <section class="card card-links" aria-labelledby="links-h">
-      <h2 id="links-h" class="card-h">Connections</h2>
+    <section class="card card-photos" aria-labelledby="photos-h">
+      <h2 id="photos-h" class="card-h">
+        Photos &amp; Cloud
+        <span id="photos-meta" class="meta-pill"></span>
+        <a class="card-link" href="/gallery" data-focus>Gallery</a>
+      </h2>
+      <div id="photos-strip" class="photos-strip"><p class="muted">Loading…</p></div>
+      <h3 class="sub-h">Connections</h3>
       <ul id="links-list" class="links"><li class="muted">Checking…</li></ul>
     </section>
   </main>
 
   <nav class="strip" aria-label="Main">
     <a href="/home" aria-current="page" data-focus>Home</a>
+    <a href="/libbyhd" data-focus>Command</a>
     <a href="/" data-focus>Chat</a>
+    <a href="/gallery" data-focus>Photos</a>
     <a href="/calendar" data-focus>Calendar</a>
     <a href="/email" data-focus>Email</a>
     <a href="/notes" data-focus>Notes</a>
@@ -92,6 +142,96 @@
     <a href="/library" data-focus>Library</a>
     <span class="strip-health" id="strip-health"></span>
   </nav>
+
+  <!-- One-Tap Capture Modal -->
+  <div id="cap-modal" class="cap-modal" hidden role="dialog" aria-modal="true" aria-labelledby="cap-modal-title">
+    <div class="cap-sheet">
+      <div class="cap-head">
+        <h3 id="cap-modal-title">Capture Event</h3>
+        <button id="cap-close" class="cap-x" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="cap-form" class="cap-form">
+        <div class="cap-grid">
+          <label>Person (strictly separate)
+            <select id="cap-person" required>
+              <option value="USER-001">Matthew (USER-001)</option>
+              <option value="USER-002">Kellsie (USER-002)</option>
+              <option value="USER-003">Callum (Baby A · left · USER-003)</option>
+              <option value="USER-004">Finnley (Baby B · right · USER-004)</option>
+              <option value="HOUSEHOLD">Household</option>
+            </select>
+          </label>
+          <label>Type
+            <select id="cap-type">
+              <option value="observation">Observation</option>
+              <option value="feed">Feeding</option>
+              <option value="symptom">Symptom / Choking / SVT</option>
+              <option value="call">Phone Call / Voicemail</option>
+              <option value="appointment">Appointment</option>
+              <option value="cost">Expense / Cost</option>
+              <option value="coverage">Caregiver Coverage / Relief</option>
+              <option value="medication_note">Medication Note (no dose calc)</option>
+            </select>
+          </label>
+        </div>
+        <div class="cap-grid">
+          <label>Case
+            <select id="cap-case">
+              <option value="FINNLEY_CARE">Finnley Care / DTC / Respite</option>
+              <option value="FINNLEY_SVT">Finnley SVT / Cardiology</option>
+              <option value="CALLUM">Callum Care &amp; Feeding</option>
+              <option value="FORMULA">Twin Formula Supply</option>
+              <option value="MATTHEW">Matthew Health / Ostomy / Dental</option>
+              <option value="ODSP">ODSP / Traverse / OBIA</option>
+              <option value="KELLSIE">Kellsie Relief &amp; Coverage</option>
+              <option value="ROGERS">Rogers Dispute</option>
+              <option value="RECORDS">Records &amp; Advocacy</option>
+            </select>
+          </label>
+          <label>Source Status (Rule 4)
+            <select id="cap-source-status">
+              <option value="intake_reported">intake_reported</option>
+              <option value="source_supported">source_supported</option>
+              <option value="required_to_confirm">required_to_confirm</option>
+              <option value="receipt_needed">receipt_needed</option>
+              <option value="agency_controlled_record_needed">agency_controlled_record_needed</option>
+              <option value="do_not_send">do_not_send (private)</option>
+            </select>
+          </label>
+        </div>
+        <label>Summary
+          <div class="voice-row">
+            <input id="cap-summary" type="text" placeholder="What happened?" required>
+            <button type="button" id="cap-mic-btn" class="mic-btn" title="Voice dictate">🎙</button>
+          </div>
+        </label>
+        <label>Verbatim Quote (Rule 5 — preserved word-for-word)
+          <textarea id="cap-quote" rows="2" placeholder="Optional exact quote or severity language…"></textarea>
+        </label>
+        <div class="cap-grid3">
+          <label>Duration (min)
+            <input id="cap-duration" type="number" min="0" placeholder="e.g. 35">
+          </label>
+          <label>Direct Cost ($)
+            <input id="cap-money" type="number" step="0.01" min="0" placeholder="blank = confirm">
+          </label>
+          <label>Contact / Provider
+            <input id="cap-contact" type="text" placeholder="Clinic, worker…">
+          </label>
+        </div>
+        <div class="cap-flags">
+          <label><input type="checkbox" id="cap-flag-choking"> Choking / Regurgitation</label>
+          <label><input type="checkbox" id="cap-flag-svt"> SVT / Rhythm Check</label>
+        </div>
+        <div class="cap-actions">
+          <span id="cap-status" class="muted">Auto-creates EVT + paired COST record.</span>
+          <button type="submit" class="cap-submit">Save Record</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="libby-toast" class="libby-toast" hidden></div>
 
   <script type="module" src="/static/libby/home.js"></script>
 </body>

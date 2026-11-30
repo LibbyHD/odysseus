@@ -1,0 +1,484 @@
+"""LibbyHD canonical routes: Knowledge Graph views, One-Tap Event/Cost Capture,
+Callum vs Finnley Care Ratios, Multi-level Review, Unified Search & Gated Export."""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, HTTPException, Query, Request
+
+from core.database import (
+    GalleryImage,
+    GalleryShare,
+    LibbyAuditLog,
+    LibbyCostRecord,
+    LibbyEvent,
+    SessionLocal,
+)
+from services.libbyhd_service import (
+    LIBBY_CASES,
+    LIBBY_PEOPLE,
+    VALID_REVIEW_STATUSES,
+    VALID_SOURCE_STATUSES,
+    _write_audit,
+    build_evidence_packet,
+    compute_care_ratios,
+    cost_to_dict,
+    create_libby_event,
+    event_to_dict,
+    load_graph_overview,
+    search_knowledge_graph,
+)
+from src.auth_helpers import _auth_disabled, require_user
+
+logger = logging.getLogger(__name__)
+
+
+def _caller(request: Request) -> Optional[str]:
+    user = require_user(request)
+    return user if user else None
+
+
+def _owner_q(q, model_cls, user: Optional[str]):
+    if user:
+        return q.filter(model_cls.owner == user)
+    if _auth_disabled():
+        return q
+    return q.filter(False)
+
+
+def setup_libbyhd_routes() -> APIRouter:
+    router = APIRouter(prefix="/api/libbyhd", tags=["libbyhd"])
+
+    @router.get("/meta")
+    async def libbyhd_meta(request: Request):
+        _caller(request)
+        return {
+            "ok": True,
+            "people": list(LIBBY_PEOPLE.values()),
+            "cases": LIBBY_CASES,
+            "source_statuses": list(VALID_SOURCE_STATUSES),
+            "review_statuses": list(VALID_REVIEW_STATUSES),
+        }
+
+    # ------------------------------------------------------------------
+    # Live FamilyOS Knowledge Graph Views & Search
+    # ------------------------------------------------------------------
+
+    @router.get("/graph")
+    async def libbyhd_graph(request: Request):
+        _caller(request)
+        return load_graph_overview()
+
+    @router.get("/search")
+    async def libbyhd_unified_search(
+        request: Request,
+        q: str = Query(""),
+        limit: int = Query(12, ge=1, le=40),
+    ):
+        """Instant unified search across Knowledge Graph, LibbyHD Events, and Gallery (tags/OCR)."""
+        user = _caller(request)
+        term = (q or "").strip()
+        if not term:
+            return {"ok": True, "query": "", "graph": [], "events": [], "photos": []}
+
+        graph_hits = search_knowledge_graph(term, limit=limit)
+
+        db = SessionLocal()
+        try:
+            from sqlalchemy import or_
+            like = f"%{term}%"
+            ev_q = _owner_q(
+                db.query(LibbyEvent).filter(LibbyEvent.is_active == True),
+                LibbyEvent,
+                user,
+            ).filter(or_(
+                LibbyEvent.summary.ilike(like),
+                LibbyEvent.verbatim_quote.ilike(like),
+                LibbyEvent.contact.ilike(like),
+                LibbyEvent.case_id.ilike(like),
+                LibbyEvent.event_id.ilike(like),
+                LibbyEvent.notes.ilike(like),
+            )).order_by(LibbyEvent.occurred_at.desc()).limit(limit).all()
+
+            photo_q = _owner_q(
+                db.query(GalleryImage).filter(GalleryImage.is_active == True),
+                GalleryImage,
+                user,
+            ).filter(or_(
+                GalleryImage.prompt.ilike(like),
+                GalleryImage.tags.ilike(like),
+                GalleryImage.ai_tags.ilike(like),
+                GalleryImage.ocr_text.ilike(like),
+            )).order_by(GalleryImage.created_at.desc()).limit(limit).all()
+
+            return {
+                "ok": True,
+                "query": term,
+                "graph": graph_hits,
+                "events": [event_to_dict(e) for e in ev_q],
+                "photos": [
+                    {
+                        "id": p.id,
+                        "url": f"/api/generated-image/{p.filename}",
+                        "title": p.prompt or p.filename,
+                        "source": getattr(p, "source", None) or "local",
+                        "ocr_snippet": (getattr(p, "ocr_text", None) or "")[:160],
+                    }
+                    for p in photo_q
+                ],
+            }
+        finally:
+            db.close()
+
+    # ------------------------------------------------------------------
+    # One-Tap Event & Auto Cost/Burden Ledger
+    # ------------------------------------------------------------------
+
+    @router.get("/events")
+    async def list_libby_events(
+        request: Request,
+        person_id: Optional[str] = Query(None),
+        case_id: Optional[str] = Query(None),
+        event_type: Optional[str] = Query(None),
+        review_status: Optional[str] = Query(None),
+        source_status: Optional[str] = Query(None),
+        limit: int = Query(100, ge=1, le=500),
+    ):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            q = _owner_q(
+                db.query(LibbyEvent).filter(LibbyEvent.is_active == True),
+                LibbyEvent,
+                user,
+            )
+            if person_id:
+                q = q.filter(LibbyEvent.person_id == person_id.strip().upper())
+            if case_id:
+                q = q.filter(LibbyEvent.case_id == case_id.strip().upper())
+            if event_type:
+                q = q.filter(LibbyEvent.event_type == event_type.strip().lower())
+            if review_status:
+                q = q.filter(LibbyEvent.review_status == review_status.strip().lower())
+            if source_status:
+                q = q.filter(LibbyEvent.source_status == source_status.strip().lower())
+
+            events = q.order_by(LibbyEvent.occurred_at.desc()).limit(limit).all()
+            evt_ids = [e.event_id for e in events]
+            costs_map: Dict[str, LibbyCostRecord] = {}
+            if evt_ids:
+                for c in db.query(LibbyCostRecord).filter(LibbyCostRecord.event_id.in_(evt_ids)).all():
+                    costs_map[c.event_id] = c
+
+            return {
+                "ok": True,
+                "total": len(events),
+                "events": [event_to_dict(e, costs_map.get(e.event_id)) for e in events],
+            }
+        finally:
+            db.close()
+
+    @router.post("/events")
+    async def post_libby_event(request: Request):
+        user = _caller(request)
+        payload = await request.json()
+        db = SessionLocal()
+        try:
+            record = create_libby_event(db, user, payload)
+            return {"ok": True, "event": record}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            db.close()
+
+    @router.post("/events/{event_id}/review")
+    async def review_libby_event(request: Request, event_id: str):
+        user = _caller(request)
+        data = await request.json()
+        new_status = (data.get("review_status") or "").strip().lower()
+        if new_status not in VALID_REVIEW_STATUSES:
+            raise HTTPException(400, f"Invalid review_status '{new_status}'")
+        actor = (data.get("actor") or user or "Matthew").strip()
+        reason = (data.get("reason") or "").strip()
+
+        db = SessionLocal()
+        try:
+            evt = _owner_q(
+                db.query(LibbyEvent).filter(LibbyEvent.event_id == event_id, LibbyEvent.is_active == True),
+                LibbyEvent,
+                user,
+            ).first()
+            if not evt:
+                raise HTTPException(404, "Event not found")
+            prev = evt.review_status
+            evt.review_status = new_status
+            if new_status == "reviewed":
+                evt.reviewer = actor
+                evt.reviewed_at = datetime.utcnow()
+            elif new_status == "approved":
+                evt.approver = actor
+                evt.approved_at = datetime.utcnow()
+            if data.get("source_status") in VALID_SOURCE_STATUSES:
+                evt.source_status = data["source_status"]
+            if data.get("source_id") is not None:
+                evt.source_id = str(data["source_id"]).strip()[:64]
+            if data.get("sme_assigned"):
+                evt.sme_assigned = str(data["sme_assigned"]).strip()[:64]
+
+            _write_audit(
+                db,
+                user,
+                "event",
+                evt.event_id,
+                new_status,
+                actor=actor,
+                reason=reason or f"Status changed {prev} -> {new_status}",
+            )
+            db.commit()
+            cost = db.query(LibbyCostRecord).filter(LibbyCostRecord.event_id == evt.event_id).first()
+            return {"ok": True, "event": event_to_dict(evt, cost)}
+        finally:
+            db.close()
+
+    @router.patch("/costs/{cost_id}")
+    async def patch_libby_cost(request: Request, cost_id: str):
+        user = _caller(request)
+        data = await request.json()
+        db = SessionLocal()
+        try:
+            cost = _owner_q(
+                db.query(LibbyCostRecord).filter(LibbyCostRecord.cost_id == cost_id),
+                LibbyCostRecord,
+                user,
+            ).first()
+            if not cost:
+                raise HTTPException(404, "Cost record not found")
+            for num_field in ("money_amount", "travel_km", "parking_amount"):
+                if num_field in data:
+                    val = data[num_field]
+                    setattr(cost, num_field, None if val in (None, "") else float(val))
+            if "time_minutes" in data:
+                val = data["time_minutes"]
+                cost.time_minutes = None if val in (None, "") else int(val)
+            for str_field in ("cost_type", "pain_impact", "fatigue_impact", "sleep_impact", "meal_impact", "caregiver_impact", "proof_status", "notes"):
+                if str_field in data and data[str_field] is not None:
+                    setattr(cost, str_field, str(data[str_field]).strip())
+
+            _write_audit(
+                db,
+                user,
+                "cost",
+                cost.cost_id,
+                "updated",
+                actor=(data.get("actor") or user or "Matthew"),
+                reason="Updated cost/burden fields",
+            )
+            db.commit()
+            return {"ok": True, "cost": cost_to_dict(cost)}
+        finally:
+            db.close()
+
+    @router.delete("/events/{event_id}")
+    async def archive_libby_event(request: Request, event_id: str):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            evt = _owner_q(
+                db.query(LibbyEvent).filter(LibbyEvent.event_id == event_id, LibbyEvent.is_active == True),
+                LibbyEvent,
+                user,
+            ).first()
+            if not evt:
+                raise HTTPException(404, "Event not found")
+            evt.is_active = False
+            _write_audit(db, user, "event", evt.event_id, "archived", actor=user or "Matthew")
+            db.commit()
+            return {"ok": True, "event_id": event_id}
+        finally:
+            db.close()
+
+    # ------------------------------------------------------------------
+    # Separate Callum vs Finnley Care & Feeding Ratios
+    # ------------------------------------------------------------------
+
+    @router.get("/care/ratios")
+    async def libbyhd_care_ratios(
+        request: Request,
+        days: int = Query(7, ge=0, le=365),
+    ):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            events = _owner_q(
+                db.query(LibbyEvent).filter(
+                    LibbyEvent.is_active == True,
+                    LibbyEvent.person_id.in_(("USER-003", "USER-004", "USER-001", "USER-002", "HOUSEHOLD")),
+                ),
+                LibbyEvent,
+                user,
+            ).all()
+            return {"ok": True, **compute_care_ratios(events, days=days)}
+        finally:
+            db.close()
+
+    # ------------------------------------------------------------------
+    # Audit Log & Gated Clinician/Caseworker Packet Builder (Rule 6)
+    # ------------------------------------------------------------------
+
+    @router.get("/audit")
+    async def libbyhd_audit_log(request: Request, limit: int = Query(50, ge=1, le=200)):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            rows = _owner_q(db.query(LibbyAuditLog), LibbyAuditLog, user).order_by(LibbyAuditLog.created_at.desc()).limit(limit).all()
+            return {
+                "ok": True,
+                "entries": [
+                    {
+                        "id": r.id,
+                        "target_type": r.target_type,
+                        "target_id": r.target_id,
+                        "action": r.action,
+                        "actor": r.actor,
+                        "reason": r.reason,
+                        "created_at": r.created_at.isoformat() if r.created_at else None,
+                    }
+                    for r in rows
+                ],
+            }
+        finally:
+            db.close()
+
+    @router.post("/packets/export")
+    async def libbyhd_export_packet(request: Request):
+        user = _caller(request)
+        data = await request.json()
+        mode = (data.get("mode") or "draft_preview").strip().lower()
+        if mode not in ("draft_preview", "final_export"):
+            raise HTTPException(400, "mode must be draft_preview or final_export")
+
+        case_id = (data.get("case_id") or "").strip().upper() or None
+        person_id = (data.get("person_id") or "").strip().upper() or None
+        title = (data.get("title") or "").strip() or "LibbyHD Clinician / Caseworker Brief"
+        recipient = (data.get("recipient") or "").strip()
+        gates = data.get("gates") or {}
+
+        db = SessionLocal()
+        try:
+            q = _owner_q(
+                db.query(LibbyEvent).filter(LibbyEvent.is_active == True),
+                LibbyEvent,
+                user,
+            )
+            if case_id:
+                q = q.filter(LibbyEvent.case_id == case_id)
+            if person_id:
+                q = q.filter(LibbyEvent.person_id == person_id)
+            events = q.order_by(LibbyEvent.occurred_at.asc()).all()
+            evt_ids = [e.event_id for e in events]
+            costs_map: Dict[str, LibbyCostRecord] = {}
+            if evt_ids:
+                for c in db.query(LibbyCostRecord).filter(LibbyCostRecord.event_id.in_(evt_ids)).all():
+                    costs_map[c.event_id] = c
+
+            try:
+                result = build_evidence_packet(
+                    events,
+                    costs_map,
+                    title=title,
+                    recipient=recipient,
+                    case_id=case_id,
+                    person_id=person_id,
+                    mode=mode,
+                    gates=gates,
+                )
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+
+            if mode == "final_export":
+                _write_audit(
+                    db,
+                    user,
+                    "packet_export",
+                    case_id or person_id or "ALL",
+                    "exported_packet",
+                    actor=(data.get("actor") or user or "Matthew"),
+                    reason=f"Approved export to {recipient or 'external recipient'} ({result['included_count']} records)",
+                    meta={"gates": gates, "title": title},
+                )
+                db.commit()
+            return result
+        finally:
+            db.close()
+
+    # ------------------------------------------------------------------
+    # Compact Summary for /home Board (Photos + Shares + Capture counts)
+    # ------------------------------------------------------------------
+
+    @router.get("/home-summary")
+    async def libbyhd_home_summary(request: Request):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            photo_q = _owner_q(
+                db.query(GalleryImage).filter(GalleryImage.is_active == True),
+                GalleryImage,
+                user,
+            )
+            total_photos = photo_q.count()
+            recent_photos = photo_q.order_by(GalleryImage.created_at.desc()).limit(4).all()
+
+            share_q = db.query(GalleryShare).filter(GalleryShare.is_active == True)
+            if user:
+                share_q = share_q.filter(GalleryShare.owner == user)
+            active_shares = share_q.count()
+
+            ev_q = _owner_q(
+                db.query(LibbyEvent).filter(LibbyEvent.is_active == True),
+                LibbyEvent,
+                user,
+            )
+            all_events = ev_q.order_by(LibbyEvent.occurred_at.desc()).all()
+            pending_review = sum(1 for e in all_events if e.review_status in ("captured", "processed"))
+            ratios = compute_care_ratios(all_events, days=7)
+            graph = load_graph_overview()
+            now_rows = (graph.get("queues", {}).get("now") or {}).get("table") or []
+            urgent_now = [r for r in now_rows if (r.get("priority") or "").upper() in ("URGENT", "HIGH")][:4]
+            waiting_on = (graph.get("queues", {}).get("waiting_on") or {}).get("bullets") or []
+
+            return {
+                "ok": True,
+                "photos": {
+                    "total": total_photos,
+                    "active_shares": active_shares,
+                    "recent": [
+                        {
+                            "id": p.id,
+                            "url": f"/api/generated-image/{p.filename}",
+                            "title": p.prompt or p.filename,
+                            "source": getattr(p, "source", None) or "local",
+                        }
+                        for p in recent_photos
+                    ],
+                },
+                "events": {
+                    "total": len(all_events),
+                    "pending_review": pending_review,
+                    "recent": [event_to_dict(e) for e in all_events[:4]],
+                },
+                "care_ratios": ratios,
+                "graph": {
+                    "available": graph.get("available", False),
+                    "urgent_now": urgent_now,
+                    "waiting_on": waiting_on[:3],
+                    "case_count": len(graph.get("cases") or []),
+                },
+            }
+        finally:
+            db.close()
+
+    return router

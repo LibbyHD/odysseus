@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LibbyHD — Command Center</title>
+  <meta name="theme-color" content="#0f1115">
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="icon" href="/static/libby/libby-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/libby/command.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/home">
+      <img src="/static/libby/libby-mark.svg" alt="" width="38" height="38">
+      <span>
+        <strong>LibbyHD</strong>
+        <small>Evidence · Care Ratios · FamilyOS Command</small>
+      </span>
+    </a>
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-tab="queues" role="tab">Queues &amp; Cases</button>
+      <button class="tab" data-tab="care" role="tab">Callum vs. Finnley Care</button>
+      <button class="tab" data-tab="ledger" role="tab">Event &amp; Cost Ledger</button>
+      <button class="tab" data-tab="packets" role="tab">Packet Builder (Rule 6)</button>
+    </div>
+    <div class="top-right">
+      <a class="nav-pill" href="/home">← Home Board</a>
+      <a class="nav-pill" href="/gallery">Photos &amp; Cloud</a>
+      <a class="nav-pill gold" href="/">Ask Libby</a>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- TAB 1: Queues & Cases (Live FamilyOS Knowledge Graph) -->
+    <section id="panel-queues" class="panel">
+      <div class="search-bar">
+        <input id="kg-search" type="search" placeholder="Search FamilyOS Knowledge Graph, Event Ledger & OCR Photos…">
+        <button id="kg-search-btn" class="btn">Search</button>
+      </div>
+      <div id="kg-search-results" class="card" hidden></div>
+
+      <div class="grid2">
+        <div class="card span2">
+          <div class="card-h">NOW · Active Priorities <span id="kg-source-tag" class="pill"></span></div>
+          <div id="now-table-wrap" class="table-wrap"><p class="muted">Loading FamilyOS Knowledge Graph…</p></div>
+        </div>
+        <div class="card">
+          <div class="card-h">Waiting On (External Blockers)</div>
+          <ul id="waiting-list" class="bullets"><li class="muted">Loading…</li></ul>
+        </div>
+        <div class="card">
+          <div class="card-h">Review Queue &amp; Open Loops</div>
+          <ul id="review-list" class="bullets"><li class="muted">Loading…</li></ul>
+        </div>
+        <div class="card">
+          <div class="card-h">Matthew Daily Actions (USER-001)</div>
+          <ul id="matthew-dash" class="bullets"><li class="muted">Loading…</li></ul>
+        </div>
+        <div class="card">
+          <div class="card-h">Kellsie Care &amp; Relief (USER-002)</div>
+          <ul id="kellsie-dash" class="bullets"><li class="muted">Loading…</li></ul>
+        </div>
+        <div class="card span2">
+          <div class="card-h">Active Cases (02_CASES)</div>
+          <div id="cases-grid" class="cases-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Callum vs Finnley Separate Care & Ratios -->
+    <section id="panel-care" class="panel" hidden>
+      <div class="safety-banner">
+        <strong>Safety First:</strong> Major breathing, colour, or responsiveness changes override logging and require immediate emergency response. Never calculate or alter medication doses here—always follow the prescriber's written instructions.
+      </div>
+      <div class="ratio-bar card">
+        <div class="card-h">
+          Auto-Calculated Care Intensity Ratios (Callum vs. Finnley)
+          <select id="ratio-window" class="mini-sel">
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="0">All time</option>
+          </select>
+        </div>
+        <div id="ratio-metrics" class="ratio-metrics"></div>
+      </div>
+
+      <div class="twins-split">
+        <!-- LEFT: Callum (Baby A, USER-003) -->
+        <div class="card kid-panel kid-a">
+          <div class="kid-banner">
+            <span class="badge-a">BABY A · LEFT · USER-003</span>
+            <h2>Callum Hnatejko-Herbert</h2>
+            <p class="muted">Individual Callum record — strictly separated from Finnley.</p>
+          </div>
+          <div class="timer-box">
+            <span id="timer-a" class="timer-readout">00:00</span>
+            <button id="timer-a-btn" class="btn btn-a">Start Callum Feed Timer</button>
+          </div>
+          <form id="form-callum" class="care-form">
+            <div class="row2">
+              <label>Type
+                <select name="event_type">
+                  <option value="feed">Feed</option>
+                  <option value="observation">Observation</option>
+                  <option value="symptom">Symptom</option>
+                  <option value="medication_note">Medication Note</option>
+                </select>
+              </label>
+              <label>Duration (min)
+                <input name="duration_minutes" type="number" min="0" placeholder="e.g. 20">
+              </label>
+            </div>
+            <label>Summary
+              <input name="summary" type="text" placeholder="e.g. Bottle feed 120 mL, calm" required>
+            </label>
+            <label>Verbatim note / quote (optional)
+              <input name="verbatim_quote" type="text" placeholder="Exact wording if relevant">
+            </label>
+            <button type="submit" class="btn btn-a">Log for Callum (USER-003)</button>
+          </form>
+          <div id="callum-recent" class="mini-log"></div>
+        </div>
+
+        <!-- RIGHT: Finnley (Baby B, USER-004) -->
+        <div class="card kid-panel kid-b">
+          <div class="kid-banner">
+            <span class="badge-b">BABY B · RIGHT · USER-004</span>
+            <h2>Finnley Hnatejko-Herbert</h2>
+            <p class="muted">Individual Finnley record — strictly separated from Callum.</p>
+          </div>
+          <div class="timer-box">
+            <span id="timer-b" class="timer-readout">00:00</span>
+            <button id="timer-b-btn" class="btn btn-b">Start Finnley Feed Timer</button>
+          </div>
+          <form id="form-finnley" class="care-form">
+            <div class="row2">
+              <label>Type
+                <select name="event_type">
+                  <option value="feed">Feed</option>
+                  <option value="symptom">Symptom / Choking / SVT</option>
+                  <option value="observation">Observation</option>
+                  <option value="medication_note">Medication Note</option>
+                </select>
+              </label>
+              <label>Duration (min)
+                <input name="duration_minutes" type="number" min="0" placeholder="e.g. 45">
+              </label>
+            </div>
+            <label>Summary
+              <input name="summary" type="text" placeholder="e.g. Upright paced feed, mild regurgitation" required>
+            </label>
+            <label>Verbatim quote / severity language (Rule 5)
+              <input name="verbatim_quote" type="text" placeholder="Preserved verbatim">
+            </label>
+            <div class="flags-row">
+              <label><input type="checkbox" name="choking"> Choking / Regurgitation</label>
+              <label><input type="checkbox" name="svt_check"> SVT / Rhythm Check</label>
+            </div>
+            <button type="submit" class="btn btn-b">Log for Finnley (USER-004)</button>
+          </form>
+          <div id="finnley-recent" class="mini-log"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-h">Log Trained Caregiver Coverage / Respite Block (Kellsie / Matthew Relief)</div>
+        <form id="form-coverage" class="cov-row">
+          <input name="contact" type="text" placeholder="Caregiver name (e.g. Grandparent / PSW)" required>
+          <input name="duration_minutes" type="number" min="1" placeholder="Minutes" required style="max-width:110px;">
+          <input name="summary" type="text" placeholder="Trained tasks covered & protected rest block" required style="flex:1;">
+          <button type="submit" class="btn">Log Coverage</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- TAB 3: Event & Cost Ledger + Multi-Level Review -->
+    <section id="panel-ledger" class="panel" hidden>
+      <div class="card">
+        <div class="card-h">Filter Event &amp; Cost/Burden Ledger (SOUL.md Layers 4–5)</div>
+        <div class="filter-row">
+          <select id="f-person">
+            <option value="">All people</option>
+            <option value="USER-001">Matthew (USER-001)</option>
+            <option value="USER-002">Kellsie (USER-002)</option>
+            <option value="USER-003">Callum (USER-003)</option>
+            <option value="USER-004">Finnley (USER-004)</option>
+            <option value="HOUSEHOLD">Household</option>
+          </select>
+          <select id="f-case">
+            <option value="">All cases</option>
+            <option value="FINNLEY_CARE">FINNLEY_CARE</option>
+            <option value="FINNLEY_SVT">FINNLEY_SVT</option>
+            <option value="CALLUM">CALLUM</option>
+            <option value="FORMULA">FORMULA</option>
+            <option value="MATTHEW">MATTHEW</option>
+            <option value="ODSP">ODSP</option>
+            <option value="KELLSIE">KELLSIE</option>
+            <option value="ROGERS">ROGERS</option>
+            <option value="RECORDS">RECORDS</option>
+          </select>
+          <select id="f-review">
+            <option value="">All review states</option>
+            <option value="captured">captured</option>
+            <option value="processed">processed</option>
+            <option value="reviewed">reviewed</option>
+            <option value="approved">approved</option>
+          </select>
+          <button id="f-refresh" class="btn">Refresh</button>
+        </div>
+        <div id="ledger-list" class="ledger-list"><p class="muted">Loading ledger…</p></div>
+      </div>
+
+      <div class="card">
+        <div class="card-h">Audit Trail (Rule 2 &amp; Rule 6)</div>
+        <div id="audit-list" class="audit-list"><p class="muted">Loading audit log…</p></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Gated Packet Builder (Rule 6) -->
+    <section id="panel-packets" class="panel" hidden>
+      <div class="card">
+        <div class="card-h">Clinician / Caseworker / Advocacy Packet Builder (SOUL.md Rule 6)</div>
+        <p class="muted">Generates a cited brief with verbatim quotes, source status labels, Callum vs. Finnley care ratios, and cost/burden rollups. All <code>do_not_send</code> records are automatically stripped.</p>
+        <div class="row2">
+          <label>Packet Title
+            <input id="pkt-title" type="text" value="LibbyHD Clinician &amp; Caseworker Summary">
+          </label>
+          <label>Intended Recipient
+            <input id="pkt-recipient" type="text" placeholder="e.g. Traverse Independence / Cardiology / ODSP">
+          </label>
+        </div>
+        <div class="row2" style="margin-top:8px;">
+          <label>Filter by Person (optional)
+            <select id="pkt-person">
+              <option value="">All people</option>
+              <option value="USER-001">Matthew (USER-001)</option>
+              <option value="USER-002">Kellsie (USER-002)</option>
+              <option value="USER-003">Callum (USER-003)</option>
+              <option value="USER-004">Finnley (USER-004)</option>
+            </select>
+          </label>
+          <label>Filter by Case (optional)
+            <select id="pkt-case">
+              <option value="">All cases</option>
+              <option value="FINNLEY_CARE">FINNLEY_CARE</option>
+              <option value="FINNLEY_SVT">FINNLEY_SVT</option>
+              <option value="CALLUM">CALLUM</option>
+              <option value="MATTHEW">MATTHEW</option>
+              <option value="ODSP">ODSP</option>
+              <option value="ROGERS">ROGERS</option>
+              <option value="RECORDS">RECORDS</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="gate-box">
+          <strong>Rule 6 Mandatory 5-Point External Release Gate</strong>
+          <div class="gate-checks">
+            <label><input type="checkbox" id="g-sme"> 1. SME review complete (accurate)</label>
+            <label><input type="checkbox" id="g-src"> 2. Sources verified (all claims cited or marked)</label>
+            <label><input type="checkbox" id="g-app"> 3. Approver sign-off granted</label>
+            <label><input type="checkbox" id="g-red"> 4. Redaction check passed (private info removed)</label>
+            <label><input type="checkbox" id="g-con"> 5. Consent receipt confirmed by Matthew/Kellsie</label>
+          </div>
+        </div>
+
+        <div class="pkt-actions">
+          <button id="pkt-preview-btn" class="btn">Generate Draft Preview</button>
+          <button id="pkt-final-btn" class="btn btn-gold">Export Approved Packet (.md + Audit Log)</button>
+          <button id="pkt-copy-btn" class="btn" style="display:none;">Copy Markdown</button>
+        </div>
+        <pre id="pkt-output" class="pkt-output" hidden></pre>
+      </div>
+    </section>
+  </main>
+
+  <div id="cmd-toast" class="toast" hidden></div>
+  <script type="module" src="/static/libby/command.js"></script>
+</body>
+</html>

@@ -894,6 +894,10 @@ app.include_router(setup_signature_routes())
 from routes.gallery_media_routes import setup_gallery_media_routes
 app.include_router(setup_gallery_media_routes())
 
+# LibbyHD canonical evidence, care-ratio, and Knowledge Graph API
+from routes.libbyhd_routes import setup_libbyhd_routes
+app.include_router(setup_libbyhd_routes())
+
 # Gallery (image library)
 from routes.gallery.gallery_routes import setup_gallery_routes
 app.include_router(setup_gallery_routes())
@@ -1036,6 +1040,10 @@ async def serve_index(request: Request):
 @app.get("/home")
 async def serve_libby_home(request: Request):
     return serve_html_with_nonce(request, abs_join(BASE_DIR, "static/libby/home.html"))
+
+@app.get("/libbyhd")
+async def serve_libby_command(request: Request):
+    return serve_html_with_nonce(request, abs_join(BASE_DIR, "static/libby/command.html"))
 
 @app.get("/notes")
 async def serve_notes(request: Request):
