@@ -1026,17 +1026,23 @@ app.include_router(setup_companion_routes())
 
 # ========= ROUTES (kept in app.py) =========
 
-@app.get("/")
 async def serve_index(request: Request):
     static_path = abs_join(BASE_DIR, "static/index.html")
     if os.path.exists(static_path):
         return serve_html_with_nonce(request, static_path)
-    # No static bundle — fall back to a root-level index.html if one is shipped.
-    # If neither exists, serve_html_with_nonce logs it and returns a generic 500:
-    # a missing index.html is a broken deployment (server fault), not a client
-    # "not found". This keeps the app-shell route consistent with the other
-    # bundled-template routes instead of mislabelling the fault as a 404.
     return serve_html_with_nonce(request, abs_join(BASE_DIR, "index.html"))
+
+
+@app.get("/")
+async def serve_root(request: Request):
+    if request.query_params.get("ask") or request.query_params.get("chat"):
+        return await serve_index(request)
+    return RedirectResponse(url="/home", status_code=302)
+
+
+@app.get("/chat")
+async def serve_full_chat(request: Request):
+    return await serve_index(request)
 
 # LibbyHD edition: the LifeOS home board (static/libby/home.html).
 @app.get("/home")

@@ -574,7 +574,7 @@ def check_connectors_health(db, owner: Optional[str]) -> Dict[str, Any]:
             "status": "connected",
             "detail": " · ".join(active_bits),
             "action_label": "Open Chat",
-            "action_url": "/",
+            "action_url": "/chat",
         })
     else:
         items.append({

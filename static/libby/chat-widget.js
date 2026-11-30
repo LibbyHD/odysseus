@@ -89,7 +89,7 @@
 
   function isFullChatPage() {
     const path = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
-    return path === '/' && !isToolModalVisible();
+    return (path === '/' || path === '/chat') && !isToolModalVisible();
   }
 
   function isExcludedPage() {
@@ -223,7 +223,7 @@
         </div>
         <div class="libby-cw-controls">
           <button type="button" class="libby-cw-fast-btn" id="libby-cw-fast" aria-pressed="false" title="Toggle fast on-screen agent actions">Fast</button>
-          <a class="libby-cw-ctrl-btn" href="/" title="Open full chat page" aria-label="Open full chat page">↗</a>
+          <a class="libby-cw-ctrl-btn" href="/chat" title="Open full chat page" aria-label="Open full chat page">↗</a>
           <button type="button" class="libby-cw-ctrl-btn" id="libby-cw-collapse" title="Collapse chat (Esc)" aria-label="Collapse chat">&minus;</button>
           <button type="button" class="libby-cw-ctrl-btn" id="libby-cw-close" title="Close to icon (Esc)" aria-label="Close to icon">&times;</button>
         </div>
