@@ -12,6 +12,7 @@ All notable changes made to the LibbyHD edition of Odysseus (`C:\Users\15192\fam
   - Added on-demand photo streaming (`GET /api/libbyhd/media/preview`) directly from `G:\My Drive\Takeout` ZIP, `OneDrive\Pictures`, or `E:\CMH DIAGNOSTIC IMAGES`, plus background RapidOCR screenshot staging onto `E:\LibbyHD_Media_Vault\` (`POST /api/libbyhd/highrise/photos/stage-ocr`).
 - **Tier-1 Portable Advocacy USB Stick Bundle Exporter (`POST /api/libbyhd/highrise/export-usb`):**
   - Deduplicates upper-floor docs + Obsidian vault (`1,937` files = **`345.68 MB`**), excluding Kellsie Private Suite (`1,515` files) by default, Basement/dev junk (`4,576` files), and `do_not_send`, exporting cleanly to `E:\LibbyHD_USB_BUNDLE\`.
+  - Added resumable standalone low-priority RapidOCR daemon (`scripts/stage_ocr_all_screenshots.py`) staging all `12,218` PNG screenshots + WebP thumbnails onto `E:\LibbyHD_Media_Vault\` with live `ocr_progress.json` telemetry surfaced at `/api/libbyhd/highrise/photos/status`.
   - Updated `/home` High-Rise UI (`static/libby/workspace.{html,js}`) and bumped SW cache (`static/sw.js`) to `odysseus-v1169-libbyhd-blueprint-f7-b2`.
 
 ### Front Desk Master TOC, Full Recursive Drive Ingestion & Surgical Cluster USB Condenser

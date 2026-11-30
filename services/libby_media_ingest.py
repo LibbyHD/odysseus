@@ -80,7 +80,16 @@ def get_usb_bundle_root() -> Path:
 
 
 def get_photo_stage_status() -> Dict[str, Any]:
-    return {"ok": True, **_PHOTO_STAGE_STATE}
+    merged = {"ok": True, **_PHOTO_STAGE_STATE}
+    prog = get_media_vault_root() / "ocr_progress.json"
+    if prog.exists():
+        try:
+            disk = json.loads(prog.read_text(encoding="utf-8"))
+            if isinstance(disk, dict):
+                merged.update(disk)
+        except Exception:
+            pass
+    return merged
 
 
 def _find_google_photos_zips() -> List[Path]:
