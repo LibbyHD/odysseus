@@ -325,11 +325,21 @@ HIGHRISE_FLOORS: List[Dict[str, Any]] = [
                 "id": "f1_connectors_office",
                 "type": "office",
                 "name": "Connectors & Systems Control Desk",
-                "subtitle": "Obsidian · MyDrive · ChromaDB · Ollama · Google OAuth · Cloudflare",
+                "subtitle": "Obsidian · MyDrive · ChromaDB · Ollama · 06_SYSTEMS & Templates",
                 "privacy": "Live service health & local-first privacy monitoring.",
-                "drill_query": "LibbyHD",
+                "drill_query": "06_SYSTEMS",
                 "open_action": {"type": "open_view", "view": "connectors"},
-                "tags": ["connectors", "integrations", "system"],
+                "tags": ["connectors", "integrations", "systems", "meta"],
+            },
+            {
+                "id": "f1_people_cabinet",
+                "type": "cabinet",
+                "name": "People & Providers Directory Cabinet",
+                "subtitle": "01_PEOPLE · Doctors, Caseworkers, Clinicians, Family & Contacts",
+                "privacy": "Personal contact directory — exclude private third-party contacts from external packets.",
+                "drill_query": "01_PEOPLE",
+                "open_action": {"type": "open_view", "view": "note"},
+                "tags": ["people", "contacts", "providers", "01_PEOPLE"],
             },
             {
                 "id": "f1_transcripts_cabinet",
@@ -558,10 +568,35 @@ def classify_artifact(
         floor_id, space_id, room_id = "F6", "ph_conference", "household_ops"
         add_tag("command-queue")
         reasons.append("Filed in Penthouse (F6) Active Strategy Conference Room.")
-    elif raw_folder.upper() == "09_SOURCES":
+    elif raw_folder.upper() == "09_SOURCES" or raw_folder.upper() in ("90_INDEXES", "07_TIMELINE"):
         floor_id, space_id, room_id = "F6", "ph_cabinet", "household_ops"
-        add_tag("primary-source")
-        reasons.append("Filed in Penthouse (F6) Master Verified Proof Cabinet.")
+        add_tag("primary-source" if raw_folder.upper() == "09_SOURCES" else "index-timeline")
+        reasons.append("Filed in Penthouse (F6) Master Verified Proof & Index Cabinet.")
+    elif raw_folder.upper() in ("02_CASES", "04_DOMAINS", "05_PROJECTS"):
+        floor_id, space_id, room_id = "F6", "ph_boardroom", "household_ops"
+        add_tag("case-domain")
+        reasons.append("Filed in Penthouse (F6) Executive Advocacy Boardroom.")
+    elif raw_folder.upper() == "01_PEOPLE":
+        floor_id, space_id, room_id = "F1", "f1_people_cabinet", "household_ops"
+        add_tag("people-directory")
+        reasons.append("Filed on Floor 1 in People & Providers Directory Cabinet (01_PEOPLE).")
+    elif raw_folder.upper() in ("06_SYSTEMS", "99_META", "10_TEMPLATES"):
+        floor_id, space_id, room_id = "F1", "f1_connectors_office", "household_ops"
+        add_tag("system-config")
+        reasons.append("Filed on Floor 1 in Connectors & Systems Control Desk.")
+    elif raw_folder.upper() == "91_TOPICS":
+        if any(k in low for k in ("health", "hospital", "clinic", "doctor", "nurse", "med")):
+            floor_id, space_id, room_id = "F3", "f3_medical_cabinet", "matthew_medical"
+            add_tag("topic-medical")
+            reasons.append("Filed on Floor 3 in Private Medical Records Cabinet.")
+        elif any(k in low for k in ("ow", "ontario works", "welfare", "housing", "gov", "legal")):
+            floor_id, space_id, room_id = "F4", "f4_agencies_cabinet", "odsp_mccss"
+            add_tag("topic-advocacy")
+            reasons.append("Filed on Floor 4 in Agency Letters & Forms Cabinet.")
+        else:
+            floor_id, space_id, room_id = "F6", "ph_cabinet", "household_ops"
+            add_tag("topic-index")
+            reasons.append("Filed in Penthouse (F6) Master Proof & Topic Index Cabinet.")
     elif raw_folder.upper() == "08_TASKS":
         floor_id, space_id, room_id = "F1", "f1_triage_conf", "household_ops"
         add_tag("task")
