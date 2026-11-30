@@ -282,7 +282,7 @@ def run_ocr_pass(limit: int = 0, owner: str = "matthew") -> Dict[str, Any]:
             pending_commit += 1
 
             _write_progress(progress_file, state)
-            if pending_commit >= 5:
+            if pending_commit >= 1:
                 _commit_with_retry(db)
                 pending_commit = 0
                 if state["session_processed"] % 50 == 0:
