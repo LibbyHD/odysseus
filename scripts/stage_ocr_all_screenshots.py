@@ -19,6 +19,7 @@ import io
 import json
 import logging
 import os
+import shutil
 import sys
 import time
 import zipfile
@@ -86,6 +87,9 @@ def run_ocr_pass(limit: int = 0, owner: str = "matthew") -> Dict[str, Any]:
         get_takeout_dir,
     )
 
+    from services.google_media import get_gallery_dir
+
+    gallery_dir = get_gallery_dir()
     vault_root = get_media_vault_root()
     shots_dir = vault_root / "screenshots"
     thumbs_dir = vault_root / "thumbs"
@@ -191,7 +195,18 @@ def run_ocr_pass(limit: int = 0, owner: str = "matthew") -> Dict[str, Any]:
                 except Exception:
                     pass
 
-            ocr_txt = extract_ocr_text(raw)
+            # Downscale before OCR (text in screenshots stays legible at ~1400px; ~2x faster)
+            ocr_bytes = raw
+            try:
+                im_o = Image.open(io.BytesIO(raw)).convert("RGB")
+                if max(im_o.size) > 1400:
+                    im_o.thumbnail((1400, 1400))
+                    buf_o = io.BytesIO()
+                    im_o.save(buf_o, format="PNG")
+                    ocr_bytes = buf_o.getvalue()
+            except Exception:
+                pass
+            ocr_txt = extract_ocr_text(ocr_bytes)
             if ocr_txt:
                 state["with_text"] += 1
 
@@ -237,19 +252,28 @@ def run_ocr_pass(limit: int = 0, owner: str = "matthew") -> Dict[str, Any]:
 
             row.tags_json = json.dumps(tags[:12], ensure_ascii=False)
 
-            existing_g = db.query(GalleryImage).filter(GalleryImage.source_hash == sha).first()
-            if not existing_g:
-                db.add(GalleryImage(
-                    id=f"gphoto-{short_id}",
-                    owner=owner,
-                    filename=out_file.name,
-                    prompt=f"Screenshot ({cls['floor_code'] if promoted else 'Photos'}): {fname}",
-                    tags=",".join(tags[:10]),
-                    source=source_tag,
-                    source_hash=sha,
-                    ocr_text=ocr_txt[:4000] if ocr_txt else "",
-                    is_active=True,
-                ))
+            # Only screenshots that actually contain text become searchable Gallery rows.
+            # The lightweight WebP thumb is copied into the gallery dir so /api/generated-image serves it.
+            if ocr_txt:
+                existing_g = db.query(GalleryImage).filter(GalleryImage.file_hash == sha).first()
+                if not existing_g:
+                    g_name = f"gphoto_{short_id}.webp"
+                    try:
+                        if thumb_file.exists() and not (gallery_dir / g_name).exists():
+                            shutil.copy2(thumb_file, gallery_dir / g_name)
+                    except Exception:
+                        pass
+                    db.add(GalleryImage(
+                        id=f"gphoto-{short_id}",
+                        owner=owner,
+                        filename=g_name,
+                        prompt=f"Screenshot ({cls['floor_code'] if promoted else 'Photos'}): {fname}",
+                        tags=",".join(tags[:10]),
+                        source=source_tag,
+                        file_hash=sha,
+                        ocr_text=ocr_txt[:4000],
+                        is_active=True,
+                    ))
 
             state["processed"] += 1
             state["session_processed"] += 1
@@ -257,9 +281,9 @@ def run_ocr_pass(limit: int = 0, owner: str = "matthew") -> Dict[str, Any]:
             state["updated_at"] = datetime.now().isoformat(timespec="seconds")
             pending_commit += 1
 
-            if pending_commit >= 10:
+            _write_progress(progress_file, state)
+            if pending_commit >= 5:
                 _commit_with_retry(db)
-                _write_progress(progress_file, state)
                 pending_commit = 0
                 if state["session_processed"] % 50 == 0:
                     logger.info(
@@ -279,8 +303,10 @@ def run_ocr_pass(limit: int = 0, owner: str = "matthew") -> Dict[str, Any]:
                 if p.is_file():
                     _process_one(row_id, p.read_bytes(), fname, "onedrive_screenshot")
             except Exception as exc:
+                db.rollback()
                 state["errors"] += 1
-                logger.debug("OneDrive screenshot err %s: %s", fname, exc)
+                state["last_error"] = f"{fname}: {exc}"[:240]
+                logger.warning("OneDrive screenshot err %s: %s", fname, exc)
 
         # 2. Process Google Photos Takeout ZIP PNG screenshots (single open handle per ZIP!)
         tdir = get_takeout_dir()
@@ -295,8 +321,10 @@ def run_ocr_pass(limit: int = 0, owner: str = "matthew") -> Dict[str, Any]:
                         raw = zf.read(inner)
                         _process_one(row_id, raw, fname, "google_photos_takeout")
                     except Exception as exc:
+                        db.rollback()
                         state["errors"] += 1
-                        logger.debug("Takeout screenshot err %s: %s", fname, exc)
+                        state["last_error"] = f"{fname}: {exc}"[:240]
+                        logger.warning("Takeout screenshot err %s: %s", fname, exc)
 
         if pending_commit > 0:
             _commit_with_retry(db)

@@ -724,7 +724,7 @@ def start_background_screenshot_ocr_staging(
                             row.tags_json = json.dumps(tags[:12], ensure_ascii=False)
 
                             # Upsert searchable GalleryImage record so Advocate Instant Proof Finder hits it!
-                            existing_g = db.query(GalleryImage).filter(GalleryImage.source_hash == sha).first()
+                            existing_g = db.query(GalleryImage).filter(GalleryImage.file_hash == sha).first()
                             if not existing_g:
                                 db.add(GalleryImage(
                                     id=f"gphoto-{short_id}",
@@ -733,7 +733,7 @@ def start_background_screenshot_ocr_staging(
                                     prompt=f"Google Photos Screenshot: {row.name}",
                                     tags=",".join(tags[:10]),
                                     source="google_photos_takeout",
-                                    source_hash=sha,
+                                    file_hash=sha,
                                     ocr_text=ocr_txt[:4000] if ocr_txt else "",
                                     is_active=True,
                                 ))
