@@ -89,6 +89,13 @@ def run_ocr_pass(limit: int = 0, owner: str = "matthew") -> Dict[str, Any]:
 
     from services.google_media import get_gallery_dir
 
+    # Run in background with BelowNormal priority so web server/UI never hangs
+    try:
+        import psutil
+        psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+    except Exception:
+        pass
+
     gallery_dir = get_gallery_dir()
     vault_root = get_media_vault_root()
     shots_dir = vault_root / "screenshots"
@@ -285,6 +292,7 @@ def run_ocr_pass(limit: int = 0, owner: str = "matthew") -> Dict[str, Any]:
             if pending_commit >= 1:
                 _commit_with_retry(db)
                 pending_commit = 0
+                time.sleep(0.02)
                 if state["session_processed"] % 50 == 0:
                     logger.info(
                         "Progress: %d / %d screenshots OCR'd | %d with text | %d auto-promoted proofs | %d errors",
