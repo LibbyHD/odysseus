@@ -127,14 +127,15 @@
                 <p class="muted" style="margin:2px 0 0;">Floors, Offices, Boardrooms, Conference Rooms, Cabinets &amp; Basement Vault — indexed across ALL Google Drive files/folders &amp; Obsidian by <strong>SME_Taxonomy_Archivist</strong>.</p>
               </div>
               <div class="hr-top-btns">
-                <button id="hr-ingest-btn" data-libby-id="highrise-ingest-btn" class="mini-btn primary">⚡ Re-Ingest All Drive &amp; Vault</button>
-                <button id="hr-blueprint-toggle" data-libby-id="highrise-blueprint-btn" class="mini-btn">📥 Paste ChatGPT Blueprint</button>
+                <button id="hr-ingest-btn" data-libby-id="highrise-ingest-btn" class="mini-btn primary">⚡ Re-Ingest Drive + Photos</button>
+                <button id="hr-stage-ocr-btn" data-libby-id="highrise-stage-ocr-btn" class="mini-btn" title="Extract Takeout PNG screenshots to E:\LibbyHD_Media_Vault and run RapidOCR">📸 Stage &amp; OCR to E:\</button>
+                <button id="hr-blueprint-toggle" data-libby-id="highrise-blueprint-btn" class="mini-btn">📥 Blueprint</button>
                 <button id="hr-refresh-btn" data-libby-id="highrise-refresh-btn" class="mini-btn">↻ Re-Audit</button>
               </div>
             </div>
 
             <div class="hr-mode-tabs" role="tablist" aria-label="High-Rise mode">
-              <button class="hr-mode-tab active" data-hrmode="floors" data-libby-id="hr-mode-floors">🏢 Building Floors (PH → B1)</button>
+              <button class="hr-mode-tab active" data-hrmode="floors" data-libby-id="hr-mode-floors">🏢 Building Floors (PH·F7 → B2)</button>
               <button class="hr-mode-tab" data-hrmode="toc" data-libby-id="hr-mode-toc">📖 Front Desk Master TOC</button>
               <button class="hr-mode-tab" data-hrmode="clusters" data-libby-id="hr-mode-clusters">🔬 Surgical Cluster &amp; USB Condenser</button>
             </div>
@@ -188,25 +189,29 @@
             <div class="toc-bar">
               <input id="toc-search" data-libby-id="toc-search" type="search" placeholder="Search ALL ingested Drive files, folders &amp; Obsidian notes (name, folder, path, tag)…">
               <select id="toc-floor" data-libby-id="toc-floor">
-                <option value="ALL">All Floors</option>
-                <option value="F6">PH · F6 Penthouse</option>
-                <option value="F5">F5 Paediatric Care</option>
-                <option value="F4">F4 Advocacy &amp; Benefits</option>
-                <option value="F3">F3 Medical &amp; Caregiver</option>
-                <option value="F2">F2 Commercial &amp; Finance</option>
+                <option value="ALL">All Floors (PH·F7 → B2)</option>
+                <option value="F7">PH · F7 Penthouse</option>
+                <option value="F6">F6 Paediatric Wing</option>
+                <option value="F5">F5 Advocacy &amp; Benefits</option>
+                <option value="F4">F4 Health &amp; Caregiver</option>
+                <option value="F3">F3 Records &amp; Comms</option>
+                <option value="F2">F2 Household &amp; Tech</option>
                 <option value="F1">F1 Lobby &amp; Front Desk</option>
                 <option value="B1">B1 Basement Vault</option>
+                <option value="B2">B2 Cold Storage (E:\)</option>
               </select>
               <select id="toc-source" data-libby-id="toc-source">
                 <option value="all">All Sources</option>
                 <option value="drive_file">Drive Files</option>
                 <option value="drive_folder">Drive Folders</option>
                 <option value="obsidian_note">Obsidian Notes</option>
+                <option value="photo">📸 Photos &amp; Screenshots</option>
+                <option value="video">🎬 Videos (Cold B2)</option>
               </select>
               <select id="toc-basement" data-libby-id="toc-basement">
-                <option value="all">Upper + Basement</option>
-                <option value="exclude">Upper Floors Only</option>
-                <option value="only">Basement Vault Only</option>
+                <option value="all">Upper + B1/B2</option>
+                <option value="exclude">Upper Floors Only (PH·F7–F1)</option>
+                <option value="only">Basement &amp; Cold (B1/B2) Only</option>
               </select>
               <select id="toc-bucket" data-libby-id="toc-bucket">
                 <option value="">All Drive Clusters</option>
@@ -225,6 +230,16 @@
           <!-- Sub-panel 3: Surgical Pre-Existing Cluster Audit & USB Condenser -->
           <div id="hr-panel-clusters" class="hr-subpanel" hidden>
             <div id="cl-usb-hero" class="cl-usb-hero">Calculating exact SHA-256 deduplication &amp; USB stick footprint…</div>
+            <div class="cl-usb-bar" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:9px 13px;font-size:.84em;">
+              <strong>💾 Tier-1 Portable USB Bundle (<code>E:\LibbyHD_USB_BUNDLE</code>):</strong>
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                <input id="usb-exclude-kellsie" type="checkbox" checked>
+                🔒 Exclude Kellsie Private Suite (Default ON)
+              </label>
+              <button id="usb-preview-btn" data-libby-id="usb-preview-btn" class="mini-btn">Preview USB Size</button>
+              <button id="usb-build-btn" data-libby-id="usb-build-btn" class="mini-btn primary">Export Clean USB Bundle → E:\</button>
+              <span id="usb-result-msg" class="muted"></span>
+            </div>
             <div class="cl-split">
               <div class="cl-list-col">
                 <div class="hr-sec-label" style="margin:0 0 8px;">Pre-Existing Drive Clusters (Click to Inspect)</div>

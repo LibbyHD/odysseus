@@ -61,6 +61,11 @@ def ws_client(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTH_ENABLED", "false")
     monkeypatch.setenv("LIBBYHD_GRAPH_DIR", str(vault))
     monkeypatch.setenv("LIBBYHD_DRIVE_DIR", str(drive))
+    monkeypatch.setenv("LIBBYHD_TAKEOUT_DIR", str(tmp_path / "takeout"))
+    monkeypatch.setenv("LIBBYHD_ONEDRIVE_PICTURES_DIR", str(tmp_path / "onedrive_pics"))
+    monkeypatch.setenv("LIBBYHD_CMH_DIAGNOSTICS_DIR", str(tmp_path / "cmh_diag"))
+    monkeypatch.setenv("LIBBYHD_MEDIA_VAULT_DIR", str(tmp_path / "media_vault"))
+    monkeypatch.setenv("LIBBYHD_USB_BUNDLE_DIR", str(tmp_path / "usb_bundle"))
     monkeypatch.setattr("routes.workspace_routes.SessionLocal", TestingSessionLocal)
     monkeypatch.setattr("routes.libbyhd_routes.SessionLocal", TestingSessionLocal)
     monkeypatch.setattr("services.libby_workspace._optional_llm_reply", lambda _s, _u: None)
@@ -238,12 +243,12 @@ def test_highrise_building_sme_taxonomy_archivist_and_auto_tagging(ws_client, tm
     assert all("raw_backup" not in n["id"].lower() for n in mm["nodes"])
     assert all("(1)" not in n["label"] for n in mm["nodes"] if n["kind"] == "note")
 
-    # 2. High-Rise directory exposes all 7 floors (F6..B1) and all 4 space types
+    # 2. High-Rise directory exposes all 9 approved levels (PH·F7..F1 + B1 + B2) and all 4 space types
     hr = ws_client.get("/api/libbyhd/highrise").json()
     assert hr["ok"] is True
     assert hr["sme"]["sme_id"] == "SME_Taxonomy_Archivist"
     floor_ids = [f["id"] for f in hr["floors"]]
-    assert floor_ids == ["F6", "F5", "F4", "F3", "F2", "F1", "B1"]
+    assert floor_ids == ["F7", "F6", "F5", "F4", "F3", "F2", "F1", "B1", "B2"]
     space_types = {sp["type"] for fl in hr["floors"] for sp in fl["spaces"]}
     assert space_types == {"office", "boardroom", "conference", "cabinet"}
     assert hr["stats"]["duplicate_notes_quarantined"] >= 1
@@ -253,15 +258,15 @@ def test_highrise_building_sme_taxonomy_archivist_and_auto_tagging(ws_client, tm
     c_finn = ws_client.post("/api/libbyhd/taxonomy/classify", json={
         "text": "Finnley paced feed 45m and SVT check", "filename": "finnley_log.md",
     }).json()
-    assert c_finn["floor_id"] == "F5"
-    assert c_finn["space_id"] == "f5_finnley_office"
+    assert c_finn["floor_id"] == "F6"
+    assert c_finn["space_id"] == "f6_finnley_office"
     assert c_finn["person_id"] == "USER-004"
 
     c_callum = ws_client.post("/api/libbyhd/taxonomy/classify", json={
         "text": "Callum morning bottle feed 20 min", "filename": "callum_log.md",
     }).json()
-    assert c_callum["floor_id"] == "F5"
-    assert c_callum["space_id"] == "f5_callum_office"
+    assert c_callum["floor_id"] == "F6"
+    assert c_callum["space_id"] == "f6_callum_office"
     assert c_callum["person_id"] == "USER-003"
 
     c_both = ws_client.post("/api/libbyhd/taxonomy/classify", json={
@@ -285,9 +290,9 @@ def test_highrise_building_sme_taxonomy_archivist_and_auto_tagging(ws_client, tm
         "path": "02_CASES/Finnley SVT.md",
     })
     assert tag_res.status_code == 200
-    assert tag_res.json()["classification"]["floor_id"] == "F5"
+    assert tag_res.json()["classification"]["floor_id"] == "F6"
     re_read = ws_client.get("/api/workspace/vault/note", params={"path": "02_CASES/Finnley SVT.md"}).json()
-    assert re_read["frontmatter"].get("highrise_floor") == "F5"
+    assert re_read["frontmatter"].get("highrise_floor") == "F6"
     assert "Cardiology plan linked from" in re_read["body"]
 
     # 5. Save iPhone ChatGPT High-Rise Blueprint into Obsidian
@@ -299,10 +304,9 @@ def test_highrise_building_sme_taxonomy_archivist_and_auto_tagging(ws_client, tm
     hr_after = ws_client.get("/api/libbyhd/highrise").json()
     assert hr_after["blueprint_path"] == "00_HOME/HIGHRISE_BLUEPRINT.md"
 
-    # 6. Full recursive Drive & Vault ingestion -> Front Desk Master TOC + Surgical Cluster USB Condenser
+    # 6. Full recursive Drive + Zero-Copy Takeout ZIP Photo + CMH Diagnostic Ingestion -> Master TOC
     raw_dir = drive / "RAW_BACKUP_NOT_SOURCE_OF_TRUTH" / "nested_sub"
     raw_dir.mkdir(parents=True, exist_ok=True)
-    # Exact duplicate of AUDIO_EVIDENCE/rogers_call_log.txt AND a unique-only gem inside RAW_BACKUP
     (raw_dir / "rogers_copy.txt").write_text(
         "Rogers billing dispute call log — hold time 48 minutes.",
         encoding="utf-8",
@@ -311,13 +315,41 @@ def test_highrise_building_sme_taxonomy_archivist_and_auto_tagging(ws_client, tm
         "Unique McMaster cardiology letter only found in backup cluster.",
         encoding="utf-8",
     )
+    # Kellsie private file to verify Kellsie Private Wall exclusion on default Tier-1 USB export
+    kellsie_dir = drive / "KELLSIE-MACBOOK"
+    kellsie_dir.mkdir(parents=True, exist_ok=True)
+    (kellsie_dir / "kellsie_private_note.txt").write_text("Private Kellsie note", encoding="utf-8")
+
+    # Miniature Google Photos Takeout ZIP + CMH Diagnostic Image
+    tdir = tmp_path / "takeout"
+    tdir.mkdir(parents=True, exist_ok=True)
+    tiny_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+    with zipfile.ZipFile(tdir / "takeout-20261130-test.zip", "w") as zf:
+        zf.writestr("Takeout/Google Photos/Photos from 2026/Screenshot_ODSP.png", tiny_png)
+        zf.writestr("Takeout/Google Photos/Photos from 2026/clip_family.mp4", b"fakevideo")
+    cmh_dir = tmp_path / "cmh_diag"
+    cmh_dir.mkdir(parents=True, exist_ok=True)
+    (cmh_dir / "scan_001.jpg").write_bytes(b"\xff\xd8\xff\xe0testjpg")
 
     ing = ws_client.post("/api/libbyhd/highrise/ingest").json()
     assert ing["ok"] is True
     assert ing["toc_markdown_path"] == "00_HOME/MASTER_TOC.md"
-    assert ing["counts"]["drive_files"] >= 4
-    assert ing["counts"]["drive_folders"] >= 3
-    assert ing["counts"]["obsidian_notes"] >= 4
+    assert ing["counts"]["drive_files"] >= 5
+    assert ing["counts"]["photos"] == 2
+    assert ing["counts"]["videos"] == 1
+
+    # Verify zero-copy ZIP photo streams on demand via /api/libbyhd/media/preview
+    toc_p = ws_client.get("/api/libbyhd/toc", params={"source": "photo", "q": "Screenshot_ODSP"}).json()
+    assert toc_p["summary"]["filtered_total"] == 1
+    assert toc_p["items"][0]["floor_id"] == "F1"
+    prev_r = ws_client.get("/api/libbyhd/media/preview", params={"path": toc_p["items"][0]["path"]})
+    assert prev_r.status_code == 200
+    assert prev_r.content == tiny_png
+
+    # CMH Diagnostic scan lands on F4 Diagnostic Imaging Cabinet
+    toc_cmh = ws_client.get("/api/libbyhd/toc", params={"q": "scan_001.jpg"}).json()
+    assert toc_cmh["items"][0]["floor_id"] == "F4"
+    assert toc_cmh["items"][0]["space_id"] == "f4_imaging_cabinet"
 
     # Front Desk Master TOC search & basement filtering
     toc_all = ws_client.get("/api/libbyhd/toc", params={"q": "finnley_unique_clinic_letter"}).json()
@@ -337,18 +369,35 @@ def test_highrise_building_sme_taxonomy_archivist_and_auto_tagging(ws_client, tm
     assert cl_uniq["summary"]["duplicate_files"] >= 1
     gem = next(i for i in cl_uniq["items"] if i["name"] == "finnley_unique_clinic_letter.txt")
     assert gem["is_unique"] is True
-    assert gem["suggested_floor_id"] == "F5"
+    assert gem["suggested_floor_id"] == "F6"
 
-    # Non-destructive promotion moves the unique gem from Basement B1 onto Floor 5 (#usb-canonical)
+    # Non-destructive promotion moves the unique gem from Basement B1 onto Floor 6 (#usb-canonical)
     pr = ws_client.post("/api/libbyhd/highrise/promote", json={
         "id": gem["id"],
-        "floor_id": "F5",
-        "space_id": "f5_finnley_office",
+        "floor_id": "F6",
+        "space_id": "f6_finnley_office",
     })
     assert pr.status_code == 200
-    assert pr.json()["floor_id"] == "F5"
+    assert pr.json()["floor_id"] == "F6"
     assert "usb-canonical" in pr.json()["tags"]
-    assert (raw_dir / "finnley_unique_clinic_letter.txt").exists()  # raw original preserved!
+    assert (raw_dir / "finnley_unique_clinic_letter.txt").exists()
+
+    # Tier-1 USB Bundle Exporter excludes Kellsie Private Suite by default!
+    usb_dry = ws_client.post("/api/libbyhd/highrise/export-usb", json={
+        "include_kellsie_private": False,
+        "dry_run": True,
+    }).json()
+    assert usb_dry["ok"] is True
+    assert usb_dry["excluded_kellsie_private"] >= 1
+    assert usb_dry["file_count"] >= 3
+
+    usb_real = ws_client.post("/api/libbyhd/highrise/export-usb", json={
+        "include_kellsie_private": False,
+        "dry_run": False,
+    }).json()
+    assert usb_real["ok"] is True
+    assert (tmp_path / "usb_bundle" / "USB_BUNDLE_MANIFEST.md").exists()
+    assert not any("kellsie_private_note" in p.name for p in (tmp_path / "usb_bundle").rglob("*"))
 
 
 

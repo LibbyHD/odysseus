@@ -1046,12 +1046,14 @@ function renderHighRise() {
     strip.innerHTML = [
       `<span class="hr-stat-pill good"><strong>${(st.total_indexed ?? 0).toLocaleString()}</strong> total indexed</span>`,
       `<span class="hr-stat-pill"><strong>${(st.total_drive_files ?? 0).toLocaleString()}</strong> Drive files</span>`,
-      `<span class="hr-stat-pill"><strong>${(st.total_drive_folders ?? 0).toLocaleString()}</strong> Drive folders</span>`,
-      `<span class="hr-stat-pill"><strong>${(st.total_notes ?? 0).toLocaleString()}</strong> Obsidian notes</span>`,
-      `<span class="hr-stat-pill warn"><strong>${(st.basement_total ?? 0).toLocaleString()}</strong> in Basement B1</span>`,
-      `<span class="hr-stat-pill lock"><strong>${st.do_not_send_shielded ?? 0}</strong> do_not_send locked</span>`,
-      data.toc_markdown_path ? `<button class="hr-stat-pill good" id="hr-open-toc-md-btn" style="cursor:pointer;">📖 Open MASTER_TOC.md →</button>` : '',
-      data.blueprint_path ? `<button class="hr-stat-pill good" id="hr-open-bp-btn" style="cursor:pointer;">📐 Open Blueprint →</button>` : '',
+      `<span class="hr-stat-pill"><strong>${(st.total_drive_folders ?? 0).toLocaleString()}</strong> folders</span>`,
+      `<span class="hr-stat-pill"><strong>${(st.total_notes ?? 0).toLocaleString()}</strong> Obsidian</span>`,
+      `<span class="hr-stat-pill good"><strong>${(st.total_photos ?? 0).toLocaleString()}</strong> photos/scans</span>`,
+      `<span class="hr-stat-pill"><strong>${(st.total_videos ?? 0).toLocaleString()}</strong> videos (B2)</span>`,
+      `<span class="hr-stat-pill warn"><strong>${(st.basement_total ?? 0).toLocaleString()}</strong> in B1/B2</span>`,
+      `<span class="hr-stat-pill"><strong>${st.ai_team_skills_count ?? 0}</strong> AI Team SMEs</span>`,
+      data.toc_markdown_path ? `<button class="hr-stat-pill good" id="hr-open-toc-md-btn" style="cursor:pointer;">📖 MASTER_TOC.md →</button>` : '',
+      data.blueprint_path ? `<button class="hr-stat-pill good" id="hr-open-bp-btn" style="cursor:pointer;">📐 Blueprint →</button>` : '',
     ].join('');
     $('hr-open-bp-btn')?.addEventListener('click', () => openNote(data.blueprint_path));
     $('hr-open-toc-md-btn')?.addEventListener('click', () => openNote(data.toc_markdown_path));
@@ -1090,10 +1092,11 @@ function renderHighRise() {
       const m = SPACE_TYPE_META[sp.type] || { icon: '📁', label: sp.type };
       const cnt = sp.counts || {};
       const selCls = sp.id === state.hrSelectedSpaceId ? ' selected' : '';
+      const mediaBadge = (cnt.photos || 0) + (cnt.videos || 0) > 0 ? ` · ${((cnt.photos || 0) + (cnt.videos || 0)).toLocaleString()} media` : '';
       return `<button class="hr-space-card${selCls}" data-space-id="${esc(sp.id)}" data-floor-id="${esc(fl.id)}" data-libby-id="hr-space-${esc(sp.id)}">
         <div class="hr-space-top">
           <span class="hr-stype ${esc(sp.type)}">${m.icon} ${esc(m.label)}</span>
-          <span class="hr-space-cnt">${cnt.notes || 0} notes · ${cnt.drive || 0} drive</span>
+          <span class="hr-space-cnt">${(cnt.notes || 0).toLocaleString()} notes · ${(cnt.drive || 0).toLocaleString()} drive${mediaBadge}</span>
         </div>
         <strong>${esc(sp.name)}</strong>
         <div class="hr-space-sub">${esc(sp.subtitle)}</div>
@@ -1193,6 +1196,22 @@ function renderHighRiseDrawer(fl, sp) {
     <div class="hr-item-list">${notesHtml}</div>
     <div class="hr-sec-label">Google Drive Files &amp; Folders (${(cnt.drive || 0).toLocaleString()})</div>
     <div class="hr-item-list">${driveHtml}</div>
+    ${(sp.media_items || []).length ? `<div class="hr-sec-label">Photos, Screenshots &amp; Scans (${((cnt.photos || 0) + (cnt.videos || 0)).toLocaleString()})</div>
+      <div class="hr-item-list">${sp.media_items.map((mi) => `
+        <div class="hr-item-row">
+          <div class="hr-item-main hr-open-media" data-path="${esc(mi.path)}" data-src="${esc(mi.source)}">
+            <strong>${mi.source === 'video' ? '🎬' : '📸'} ${esc(mi.name)}</strong>
+            <div class="hr-item-meta">${esc(mi.modified_at || '')} · ${(mi.tags || []).map((t) => `#${t}`).join(' ')}</div>
+          </div>
+        </div>`).join('')}</div>` : ''}
+    ${sp.id === 'f1_ai_team_office' && (state.highriseData?.ai_team_skills || []).length ? `<div class="hr-sec-label">Authored 06_AI_TEAM SME Skills (${state.highriseData.ai_team_skills.length})</div>
+      <div class="hr-item-list">${state.highriseData.ai_team_skills.map((sk) => `
+        <div class="hr-item-row">
+          <div class="hr-item-main hr-open-drive" data-path="${esc(sk.path)}" data-type="${sk.has_doc ? 'file' : 'dir'}">
+            <strong>🧠 ${esc(sk.name)}</strong>
+            <div class="hr-item-meta">${esc(sk.path)}</div>
+          </div>
+        </div>`).join('')}</div>` : ''}
     ${eventsHtml ? `<div class="hr-sec-label">Event Ledger (${cnt.events || 0})</div><div class="hr-item-list">${eventsHtml}</div>` : ''}
   `;
 
@@ -1200,9 +1219,16 @@ function renderHighRiseDrawer(fl, sp) {
     state.tocSpaceId = sp.id === 'f1_master_toc' ? '' : sp.id;
     state.tocOffset = 0;
     if ($('toc-floor')) $('toc-floor').value = sp.id === 'f1_master_toc' ? 'ALL' : fl.id;
-    if ($('toc-basement')) $('toc-basement').value = fl.id === 'B1' ? 'only' : 'all';
+    if ($('toc-basement')) $('toc-basement').value = (fl.id === 'B1' || fl.id === 'B2') ? 'only' : 'all';
     switchHighRiseMode('toc');
   });
+  drawer.querySelectorAll('.hr-open-media').forEach((el) => el.addEventListener('click', () => {
+    if (el.dataset.src === 'video') {
+      toast('Video lives in Cold Storage B2 (E:\\ / Takeout) — kept off-USB for speed.');
+    } else {
+      window.open(`/api/libbyhd/media/preview?path=${encodeURIComponent(el.dataset.path)}`, '_blank', 'noopener');
+    }
+  }));
   $('hr-drawer-mindmap')?.addEventListener('click', () => {
     const inp = $('graph-focus-input');
     if (inp) inp.value = sp.drill_query || '';
@@ -1358,7 +1384,7 @@ async function loadMasterToc() {
     }
 
     const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b > 0 ? `${Math.max(1, Math.round(b / 1024))} KB` : '—');
-    const iconFor = (src) => (src === 'obsidian_note' ? '📝' : src === 'drive_folder' ? '📁' : '📄');
+    const iconFor = (src) => (src === 'obsidian_note' ? '📝' : src === 'drive_folder' ? '📁' : src === 'photo' ? '📸' : src === 'video' ? '🎬' : '📄');
 
     if (wrap) {
       const rowsHtml = (res.items || []).map((it) => `
@@ -1371,12 +1397,14 @@ async function loadMasterToc() {
           <td><button class="mini-btn toc-open-btn" data-src="${esc(it.source)}" data-path="${esc(it.path)}">Open</button></td>
         </tr>`).join('');
       wrap.innerHTML = `<table class="toc-table">
-        <thead><tr><th>File / Folder / Note</th><th>Floor &amp; Space</th><th>Type</th><th>Size</th><th>Tags</th><th></th></tr></thead>
+        <thead><tr><th>File / Folder / Note / Photo</th><th>Floor &amp; Space</th><th>Type</th><th>Size</th><th>Tags</th><th></th></tr></thead>
         <tbody>${rowsHtml || '<tr><td colspan="6" class="muted">No items matched that filter.</td></tr>'}</tbody>
       </table>`;
       wrap.querySelectorAll('.toc-open-btn').forEach((btn) => btn.addEventListener('click', () => {
         if (btn.dataset.src === 'obsidian_note') openNote(btn.dataset.path);
         else if (btn.dataset.src === 'drive_folder') runOpenAction({ type: 'open_drive', path: btn.dataset.path, query: '' });
+        else if (btn.dataset.src === 'photo') window.open(`/api/libbyhd/media/preview?path=${encodeURIComponent(btn.dataset.path)}`, '_blank', 'noopener');
+        else if (btn.dataset.src === 'video') toast('Video archived in Cold Storage B2 (off-USB).');
         else runOpenAction({ type: 'preview_drive_file', path: btn.dataset.path });
       }));
     }
@@ -1522,9 +1550,44 @@ $('hr-ingest-btn')?.addEventListener('click', async () => {
   } catch (err) {
     toast(err.message);
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '⚡ Re-Ingest All Drive & Vault'; }
+    if (btn) { btn.disabled = false; btn.textContent = '⚡ Re-Ingest Drive + Photos'; }
   }
 });
+
+$('hr-stage-ocr-btn')?.addEventListener('click', async () => {
+  const btn = $('hr-stage-ocr-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/libbyhd/highrise/photos/stage-ocr?batch=150', { method: 'POST' });
+    toast(`Started staging & RapidOCR for ${res.total_target || 150} screenshots onto ${res.vault_root}!`);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+async function runUsbExport(dryRun) {
+  const msg = $('usb-result-msg');
+  const excl = $('usb-exclude-kellsie')?.checked !== false;
+  if (msg) msg.textContent = dryRun ? 'Calculating Tier-1 USB bundle…' : 'Exporting clean deduplicated USB bundle to E:\\…';
+  try {
+    const res = await api('/api/libbyhd/highrise/export-usb', {
+      method: 'POST',
+      body: JSON.stringify({ include_kellsie_private: !excl, dry_run: dryRun }),
+    });
+    if (msg) {
+      msg.innerHTML = dryRun
+        ? `Preview: <strong>${res.file_count.toLocaleString()} files (${res.total_mb} MB)</strong> · Skipped ${res.excluded_duplicates.toLocaleString()} dupes, ${res.excluded_kellsie_private.toLocaleString()} Kellsie Private, ${res.excluded_basement.toLocaleString()} Basement`
+        : `✓ Exported <strong>${res.file_count.toLocaleString()} files (${res.total_mb} MB)</strong> to <code>${esc(res.output_dir)}</code>`;
+    }
+    toast(dryRun ? `Tier-1 USB preview: ${res.total_mb} MB (${res.file_count} files)` : `USB Bundle exported to ${res.output_dir}`);
+  } catch (err) {
+    if (msg) msg.textContent = err.message;
+  }
+}
+$('usb-preview-btn')?.addEventListener('click', () => runUsbExport(true));
+$('usb-build-btn')?.addEventListener('click', () => runUsbExport(false));
 
 /* ---------- Shell Navigation & Boot ---------- */
 function goBack() {

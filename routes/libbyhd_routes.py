@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from core.database import (
     GalleryImage,
@@ -45,12 +45,18 @@ from services.libby_highrise import (
     apply_taxonomy_tags_to_note,
     build_highrise_directory,
     build_surgical_cluster_audit,
+    build_usb_bundle,
     classify_artifact,
     get_ingest_status,
     ingest_all_drive_and_vault,
     promote_catalog_item,
     query_master_toc,
     save_highrise_blueprint,
+)
+from services.libby_media_ingest import (
+    get_photo_stage_status,
+    read_media_bytes_safe,
+    start_background_screenshot_ocr_staging,
 )
 from services.libby_router import (
     OFFICE_ROOMS,
@@ -1097,6 +1103,48 @@ def setup_libbyhd_routes() -> APIRouter:
             raise HTTPException(404, str(exc))
         except (TypeError, ValueError) as exc:
             raise HTTPException(400, str(exc))
+        finally:
+            db.close()
+
+    @router.get("/media/preview")
+    def libbyhd_media_preview(request: Request, path: str = Query("")):
+        _caller(request)
+        try:
+            data, ctype, fname = read_media_bytes_safe(path)
+            return Response(
+                content=data,
+                media_type=ctype,
+                headers={"Content-Disposition": f'inline; filename="{fname}"', "Cache-Control": "private, max-age=3600"},
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.post("/highrise/photos/stage-ocr")
+    def libbyhd_stage_photos_ocr(
+        request: Request,
+        batch: int = Query(150, ge=1, le=1000),
+    ):
+        user = _caller(request)
+        return start_background_screenshot_ocr_staging(batch_limit=batch, owner=user)
+
+    @router.get("/highrise/photos/status")
+    def libbyhd_photos_ocr_status(request: Request):
+        _caller(request)
+        return get_photo_stage_status()
+
+    @router.post("/highrise/export-usb")
+    async def libbyhd_export_usb_bundle(request: Request):
+        _caller(request)
+        data = await request.json()
+        db = SessionLocal()
+        try:
+            return build_usb_bundle(
+                db,
+                include_kellsie_private=bool(data.get("include_kellsie_private", False)),
+                dry_run=bool(data.get("dry_run", True)),
+            )
         finally:
             db.close()
 
