@@ -32,6 +32,7 @@ function showTab(name) {
   document.querySelectorAll('.panel').forEach((p) => { p.hidden = p.id !== `panel-${name}`; });
   if (name === 'care') loadCareTab();
   if (name === 'ledger') loadLedger();
+  if (name === 'witnesses') loadWitnessesTab();
 }
 document.querySelectorAll('.tab').forEach((t) => {
   t.addEventListener('click', () => {
@@ -388,9 +389,74 @@ $('pkt-copy-btn')?.addEventListener('click', async () => {
   catch { window.prompt('Copy:', lastPacketMd); }
 });
 
+/* ---------- Tab 5: Witness Bench & Self-Learning Rules ---------- */
+async function loadWitnessesTab() {
+  try {
+    const [wRes, rRes] = await Promise.all([
+      api('/api/libbyhd/witnesses'),
+      api('/api/libbyhd/rules'),
+    ]);
+    const witnesses = wRes.witnesses || [];
+    $('witness-grid').innerHTML = witnesses.length
+      ? witnesses.map((w) => `
+          <div class="witness-card">
+            <div class="witness-head">
+              <div>
+                <h3>${esc(w.name)}</h3>
+                <div class="witness-role">${esc(w.role)}</div>
+              </div>
+              <span class="pill">${esc(w.assigned_count ?? 0)} records</span>
+            </div>
+            <div class="witness-rooms">
+              <span class="tag">${esc(w.sme_id)}</span>
+              ${(w.rooms || []).slice(0, 6).map((rm) => `<span class="tag">${esc(rm)}</span>`).join('')}
+            </div>
+            <div class="witness-cols">
+              <div class="witness-box can">
+                <strong>Can Testify</strong>
+                <ul>${(w.can_testify || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+              </div>
+              <div class="witness-box cannot">
+                <strong>Cannot Testify</strong>
+                <ul>${(w.cannot_testify || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+              </div>
+            </div>
+          </div>`).join('')
+      : '<p class="muted">No witnesses configured.</p>';
+
+    const rules = rRes.rules || [];
+    $('rules-list').innerHTML = rules.length
+      ? `<table>
+          <thead><tr><th>Trigger Phrase</th><th>Target Room</th><th>Person / Case</th><th>Applied</th><th>Reason</th><th></th></tr></thead>
+          <tbody>${rules.map((r) => `
+            <tr>
+              <td><code>${esc(r.trigger_phrase)}</code></td>
+              <td>${esc(r.target_room || '—')}</td>
+              <td>${esc(r.target_person_id || '—')} / ${esc(r.target_case_id || '—')}</td>
+              <td>${esc(r.times_applied || 0)}×</td>
+              <td class="muted">${esc(r.reason || '')}</td>
+              <td><button class="btn btn-danger del-rule-btn" data-id="${esc(r.id)}">Remove</button></td>
+            </tr>`).join('')}</tbody>
+        </table>`
+      : '<p class="muted">No learned rules yet. Correct a Triage item on the Front Door and enter a phrase to teach Libby.</p>';
+
+    document.querySelectorAll('.del-rule-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await api(`/api/libbyhd/rules/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+          toast('Routing rule removed');
+          loadWitnessesTab();
+        } catch (err) { toast(err.message); }
+      });
+    });
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
 /* ---------- Init ---------- */
 const hash = (location.hash || '').replace('#', '');
-if (['queues', 'care', 'ledger', 'packets'].includes(hash)) showTab(hash);
+if (['queues', 'care', 'ledger', 'packets', 'witnesses'].includes(hash)) showTab(hash);
 const urlSearch = new URLSearchParams(location.search).get('search');
 if (urlSearch) {
   $('kg-search').value = urlSearch;

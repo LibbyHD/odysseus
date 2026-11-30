@@ -3,9 +3,13 @@ care ratio math, Knowledge Graph reader, unified search, and Rule 6 approval gat
 
 from __future__ import annotations
 
+import hashlib
+import io
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -43,6 +47,10 @@ def libby_client(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTH_ENABLED", "false")
     monkeypatch.setenv("LIBBYHD_GRAPH_DIR", str(kg))
     monkeypatch.setattr("routes.libbyhd_routes.SessionLocal", TestingSessionLocal)
+    img_dir = tmp_path / "generated_images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr("services.google_media.get_gallery_dir", lambda: img_dir)
+    monkeypatch.setattr("services.google_media.compute_text_embedding", lambda _t: None)
 
     app = FastAPI()
     app.include_router(setup_libbyhd_routes())
@@ -190,3 +198,163 @@ def test_knowledge_graph_search_and_home_summary(libby_client):
     assert hs["ok"] is True
     assert hs["graph"]["available"] is True
     assert len(hs["graph"]["urgent_now"]) == 1
+
+
+def test_messy_intake_routing_uncertainty_and_no_silent_mutation(libby_client):
+    # Messy Finnley text with duration, choking language, and dollar amount
+    r = libby_client.post("/api/libbyhd/intake", json={
+        "text": "Finnley choked halfway through a 45 min paced feed and we paid $18.50 for hospital parking",
+        "channel": "front_door",
+    })
+    assert r.status_code == 200
+    item = r.json()["item"]
+    assert item["status"] == "pending"
+    assert item["inferred_room"] == "finnley_care"
+    assert item["inferred_person_id"] == "USER-004"
+    assert item["proposed"]["duration_minutes"] == 45
+    assert item["proposed"]["money_amount"] == 18.5
+    assert item["proposed"]["care_flags"]["choking"] is True
+
+    # CRITICAL North Star rule: messy intake must NOT mutate Event Ledger silently
+    events_before = libby_client.get("/api/libbyhd/events").json()["events"]
+    assert len(events_before) == 0
+
+    # Mentioning BOTH twins triggers explicit twin-separation uncertainty warning
+    twin_r = libby_client.post("/api/libbyhd/intake", json={
+        "text": "The twins both had rough feeds this morning — Callum 20 min and Finnley 50 min",
+    })
+    assert twin_r.status_code == 200
+    twin_item = twin_r.json()["item"]
+    assert any("callum" in u.lower() and "finnley" in u.lower() for u in twin_item["uncertainty_notes"])
+
+
+def test_triage_confirm_self_learning_rule_and_auto_reapplication(libby_client):
+    # Drop an ambiguous nickname/codephrase that defaults to household_ops
+    r1 = libby_client.post("/api/libbyhd/intake", json={
+        "text": "Called Dr. Patel's front desk at 2pm, on hold 35 min about the letter",
+    })
+    assert r1.status_code == 200
+    trg1 = r1.json()["item"]
+    assert trg1["status"] == "pending"
+
+    # Correct it to Matthew Medical + teach Libby the phrase "dr. patel"
+    conf = libby_client.post(f"/api/libbyhd/triage/{trg1['triage_id']}/confirm", json={
+        "room_id": "matthew_medical",
+        "person_id": "USER-001",
+        "case_id": "MATTHEW",
+        "event_type": "call",
+        "learn_phrase": "dr. patel",
+        "learn_reason": "Dr. Patel is Matthew's specialist clinic",
+    })
+    assert conf.status_code == 200
+    body = conf.json()
+    assert body["event"]["person_id"] == "USER-001"
+    assert body["event"]["case_id"] == "MATTHEW"
+    assert body["event"]["cost"]["cost_id"].startswith("COST-MATTHEW-")
+    assert body["learned_rule"] is not None
+    assert body["learned_rule"]["trigger_phrase"] == "dr. patel"
+
+    # Verify rule is listed in /rules
+    rules_before = libby_client.get("/api/libbyhd/rules").json()["rules"]
+    assert len(rules_before) == 1
+    rule_id = rules_before[0]["id"]
+
+    # Subsequent messy input containing "Dr. Patel" automatically routes via the learned rule!
+    r2 = libby_client.post("/api/libbyhd/intake", json={
+        "text": "Left another voicemail for Dr. Patel office asking for faxed summary",
+    })
+    assert r2.status_code == 200
+    trg2 = r2.json()["item"]
+    assert trg2["inferred_room"] == "matthew_medical"
+    assert trg2["inferred_person_id"] == "USER-001"
+    assert trg2["inferred_case_id"] == "MATTHEW"
+    assert rule_id in trg2["matched_rules"]
+
+    # Delete rule works cleanly
+    del_r = libby_client.delete(f"/api/libbyhd/rules/{rule_id}")
+    assert del_r.status_code == 200
+    assert len(libby_client.get("/api/libbyhd/rules").json()["rules"]) == 0
+
+
+def test_triage_multipart_screenshot_sha256_and_dismiss_keeps_raw(libby_client, monkeypatch):
+    # Create a tiny valid PNG in memory and stub OCR so test runs fast & deterministic
+    im = Image.new("RGB", (48, 32), color=(20, 40, 80))
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+    expected_sha = hashlib.sha256(png_bytes).hexdigest()
+
+    monkeypatch.setattr("services.google_media.extract_ocr_text", lambda _b: "Rogers Invoice Total $142.00")
+
+    r = libby_client.post(
+        "/api/libbyhd/intake",
+        data={"text": "Screenshot from billing portal", "channel": "drop"},
+        files={"file": ("rogers_bill.png", png_bytes, "image/png")},
+    )
+    assert r.status_code == 200
+    item = r.json()["item"]
+    assert item["attachment_sha256"] == expected_sha
+    assert item["attachment_gallery_id"] is not None
+    assert "Rogers Invoice" in item["attachment_ocr_text"]
+    assert item["inferred_room"] == "rogers_dispute"
+    assert item["proposed"]["money_amount"] == 142.0
+
+    # Dismissing preserves raw in triage table without promoting to Event Ledger
+    dis = libby_client.post(f"/api/libbyhd/triage/{item['triage_id']}/dismiss")
+    assert dis.status_code == 200
+    pending = libby_client.get("/api/libbyhd/triage?status=pending").json()["items"]
+    assert all(x["triage_id"] != item["triage_id"] for x in pending)
+    all_items = libby_client.get("/api/libbyhd/triage?status=all").json()["items"]
+    assert any(x["triage_id"] == item["triage_id"] and x["status"] == "dismissed" for x in all_items)
+    assert len(libby_client.get("/api/libbyhd/events").json()["events"]) == 0
+
+
+def test_office_rooms_dossier_witness_bench_constellation_and_handoff(libby_client):
+    # Seed one Finnley event so room counts & dossier reflect live data
+    libby_client.post("/api/libbyhd/events", json={
+        "person_id": "USER-004",
+        "case_id": "FINNLEY_CARE",
+        "event_type": "feed",
+        "summary": "Upright paced feed 40 min",
+        "duration_minutes": 40,
+        "verbatim_quote": "Took 40 minutes upright with two pauses",
+    })
+
+    # 1. Office Rooms listing
+    rooms = libby_client.get("/api/libbyhd/rooms").json()["rooms"]
+    assert len(rooms) == 9
+    finn_room = next(r for r in rooms if r["id"] == "finnley_care")
+    assert finn_room["event_count"] == 1
+
+    # 2. 10-point Call-Forward Room Dossier
+    dossier = libby_client.get("/api/libbyhd/rooms/finnley_care").json()
+    assert dossier["ok"] is True
+    assert dossier["room"]["id"] == "finnley_care"
+    assert "privacy_boundary" in dossier
+    assert len(dossier["events"]) == 1
+    assert len(dossier["witnesses"]) >= 1
+
+    # 3. Witness Bench
+    witnesses = libby_client.get("/api/libbyhd/witnesses").json()["witnesses"]
+    assert len(witnesses) == 4
+    for w in witnesses:
+        assert len(w["can_testify"]) >= 1
+        assert len(w["cannot_testify"]) >= 1
+
+    # 4. Sky Node Brain Constellation
+    constellation = libby_client.get("/api/libbyhd/constellation").json()
+    assert constellation["ok"] is True
+    groups = {n["group"] for n in constellation["nodes"]}
+    assert {"system", "person", "room", "witness"}.issubset(groups)
+    assert len(constellation["edges"]) >= 10
+
+    # 5. Nonverbal Handoff Mode (Finnley Clinic & Matthew Advocacy)
+    hf_finn = libby_client.get("/api/libbyhd/handoff", params={"mode": "finnley_clinic"}).json()
+    assert hf_finn["ok"] is True
+    assert "finnley" in hf_finn["title"].lower()
+    assert len(hf_finn["bullets"]) >= 2
+
+    hf_matt = libby_client.get("/api/libbyhd/handoff", params={"mode": "matthew_advocacy"}).json()
+    assert hf_matt["ok"] is True
+    assert "matthew" in hf_matt["title"].lower()
+    assert len(hf_matt["bullets"]) >= 2

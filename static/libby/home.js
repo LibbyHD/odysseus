@@ -1,12 +1,12 @@
-// Libby home board — LifeOS wall board + One-Tap Capture + Separate Person Views + Live Cloud & Graph status.
-// Reads only this server's own APIs. A source that fails shows "could not load", never empty.
+// Libby Commons Front Door — Messy Input -> Intent Router -> Confirm/Learn Triage Queue
+// + Office Rooms (Call-Forward) + Sky Node Brain + Nonverbal Handoff + Live LifeOS context.
 
 const $ = (id) => document.getElementById(id);
 
-let activePerson = 'HOUSEHOLD';
+let pendingFile = null;
 let cachedNotes = [];
-let cachedHomeSummary = null;
-let cachedEvents = [];
+let cachedRooms = [];
+const health = {};
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -18,7 +18,7 @@ function toast(msg) {
   el.textContent = msg;
   el.hidden = false;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.hidden = true; }, 3200);
+  toast._t = setTimeout(() => { el.hidden = true; }, 3400);
 }
 
 async function getJSON(url) {
@@ -44,34 +44,455 @@ const fmtTime = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-di
 const pad = (n) => String(n).padStart(2, '0');
 const localISO = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
 
-function parseEventDate(s, isUtc) {
-  if (!s) return null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return new Date(s + 'T00:00:00');
-  if (isUtc && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(s)) return new Date(s + 'Z');
-  return new Date(s);
-}
-
-function relative(from, to) {
-  const mins = Math.round((to - from) / 60000);
-  if (mins <= 0) return 'now';
-  if (mins < 60) return `in ${mins} min`;
-  const h = Math.floor(mins / 60), m = mins % 60;
-  return m ? `in ${h} h ${m} min` : `in ${h} h`;
-}
-
-function failed(el, what) {
-  el.innerHTML = `<p class="muted">Could not load ${esc(what)}. It will retry in a minute.</p>`;
-}
-
-/* ---------- clock ---------- */
 function tick() {
   const now = new Date();
   $('clock-time').textContent = fmtTime(now);
   $('clock-date').textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
 }
 
-/* ---------- sources ---------- */
-const health = {};
+/* ---------- 1. Messy Input -> Intent Router (Text + Voice + Drag/Drop File) ---------- */
+function setAttachedFile(file) {
+  pendingFile = file || null;
+  const chip = $('messy-file-label');
+  if (!chip) return;
+  if (pendingFile) {
+    chip.textContent = `Attached: ${pendingFile.name} ×`;
+    chip.hidden = false;
+  } else {
+    chip.hidden = true;
+    chip.textContent = '';
+  }
+}
+
+$('messy-file')?.addEventListener('change', (e) => {
+  if (e.target.files?.[0]) setAttachedFile(e.target.files[0]);
+});
+$('messy-file-label')?.addEventListener('click', () => {
+  setAttachedFile(null);
+  if ($('messy-file')) $('messy-file').value = '';
+});
+
+const dropZone = $('drop-zone');
+if (dropZone) {
+  dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropZone.classList.remove('drag-over');
+    if (e.dataTransfer?.files?.[0]) {
+      setAttachedFile(e.dataTransfer.files[0]);
+      toast(`Ready to route: ${e.dataTransfer.files[0].name}`);
+    }
+  });
+}
+
+$('messy-mic')?.addEventListener('click', () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const btn = $('messy-mic');
+  if (!SR) { toast('Browser voice dictation unavailable — type directly'); return; }
+  const rec = new SR();
+  rec.lang = 'en-CA';
+  btn.classList.add('recording');
+  rec.onresult = (ev) => {
+    const t = ev.results?.[0]?.[0]?.transcript || '';
+    if (t) $('messy-input').value = ($('messy-input').value ? `${$('messy-input').value} ` : '') + t;
+  };
+  rec.onend = () => btn.classList.remove('recording');
+  rec.onerror = () => btn.classList.remove('recording');
+  rec.start();
+});
+
+$('ask-chat-btn')?.addEventListener('click', () => {
+  const q = $('messy-input').value.trim();
+  location.href = q ? `/?ask=${encodeURIComponent(q)}` : '/';
+});
+
+$('messy-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = $('messy-input').value.trim();
+  if (!text && !pendingFile) { toast('Type a note or drop a file first'); return; }
+  const btn = $('route-btn');
+  btn.disabled = true;
+  btn.textContent = 'Routing…';
+  try {
+    let res;
+    if (pendingFile) {
+      const fd = new FormData();
+      fd.append('text', text);
+      fd.append('channel', 'drop');
+      fd.append('file', pendingFile);
+      const r = await fetch('/api/libbyhd/intake', { method: 'POST', credentials: 'same-origin', body: fd });
+      res = await r.json();
+      if (!r.ok) throw new Error(res.detail || 'Intake failed');
+    } else {
+      res = await postJSON('/api/libbyhd/intake', { text, channel: 'front_door' });
+    }
+    $('messy-input').value = '';
+    setAttachedFile(null);
+    if ($('messy-file')) $('messy-file').value = '';
+    toast(`Routed ${res.item.triage_id} → ${res.item.room_name} (${res.item.confidence})`);
+    await Promise.all([loadTriage(), loadRooms()]);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Route to Triage →';
+  }
+});
+
+/* ---------- 2. Triage Queue (Confirm 1-tap OR Correct & Teach) ---------- */
+async function loadTriage() {
+  const sec = $('triage-section');
+  const list = $('triage-list');
+  const countEl = $('triage-count');
+  try {
+    const [tRes, rRes] = await Promise.all([
+      getJSON('/api/libbyhd/triage?status=pending'),
+      getJSON('/api/libbyhd/rules'),
+    ]);
+    const rules = rRes.rules || [];
+    if ($('learned-rules-pill')) {
+      $('learned-rules-pill').textContent = `${rules.length} learned rule${rules.length === 1 ? '' : 's'}`;
+    }
+    const items = tRes.items || [];
+    if (countEl) countEl.textContent = String(items.length);
+    if (!items.length) { sec.hidden = true; return; }
+    sec.hidden = false;
+
+    const roomOpts = (sel) => cachedRooms.map((r) => `<option value="${esc(r.id)}" ${r.id === sel ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
+    const personOpts = (sel) => [
+      ['USER-001', 'Matthew (USER-001)'],
+      ['USER-002', 'Kellsie (USER-002)'],
+      ['USER-003', 'Callum (Baby A · left · USER-003)'],
+      ['USER-004', 'Finnley (Baby B · right · USER-004)'],
+      ['HOUSEHOLD', 'Household'],
+    ].map(([id, lbl]) => `<option value="${id}" ${id === sel ? 'selected' : ''}>${lbl}</option>`).join('');
+
+    list.innerHTML = items.map((it) => `
+      <div class="triage-card" data-tid="${esc(it.triage_id)}" style="border-left-color:${esc(it.room_accent)}">
+        <div class="tr-head">
+          <span class="tr-id">${esc(it.triage_id)}</span>
+          <span class="pill" style="border-color:${esc(it.room_accent)};color:${esc(it.room_accent)}">${esc(it.room_name)}</span>
+          <span class="pill" style="border-color:${esc(it.person_accent)};color:${esc(it.person_accent)}">${esc(it.person_name)} · ${esc(it.inferred_person_id)}</span>
+          <span class="pill">${esc(it.inferred_case_id)} · ${esc(it.inferred_event_type)}</span>
+          <span class="pill">${esc(it.inferred_source_status)}</span>
+          <span class="pill conf-${esc(it.confidence)}">confidence: ${esc(it.confidence)}</span>
+          ${it.matched_rules?.length ? '<span class="pill conf-high">★ learned rule</span>' : ''}
+        </div>
+        <div class="tr-raw">${esc(it.raw_text || '(file attachment only)')}</div>
+        ${it.attachment_name ? `<div class="muted" style="font-size:.84em;">📎 ${esc(it.attachment_name)}${it.attachment_sha256 ? ` · sha256:${esc(it.attachment_sha256.slice(0, 10))}` : ''}${it.attachment_ocr_text ? ` · OCR: “${esc(it.attachment_ocr_text.slice(0, 120))}”` : ''}</div>` : ''}
+        ${it.uncertainty_notes?.length ? `<div class="tr-unc"><strong>Visible uncertainty:</strong> ${it.uncertainty_notes.map(esc).join(' · ')}</div>` : ''}
+        <div class="tr-edit" id="edit-${esc(it.triage_id)}" hidden>
+          <label>Office Room<select class="ed-room">${roomOpts(it.inferred_room)}</select></label>
+          <label>Person (never merge twins)<select class="ed-person">${personOpts(it.inferred_person_id)}</select></label>
+          <label>Case<input class="ed-case" type="text" value="${esc(it.inferred_case_id)}"></label>
+          <label>Type<select class="ed-type">
+            ${['observation','feed','symptom','call','appointment','cost','coverage','medication_note'].map((t) => `<option value="${t}" ${t === it.inferred_event_type ? 'selected' : ''}>${t}</option>`).join('')}
+          </select></label>
+          <label>Teach Libby phrase (optional)<input class="ed-phrase" type="text" placeholder="e.g. traverse / hespeler"></label>
+        </div>
+        <div class="tr-actions">
+          <button class="act-btn act-primary tr-confirm" data-tid="${esc(it.triage_id)}" data-focus>✓ Confirm into Ledger</button>
+          <button class="act-btn tr-toggle-edit" data-tid="${esc(it.triage_id)}" data-focus>✎ Correct &amp; Teach</button>
+          <button class="act-btn tr-dismiss" data-tid="${esc(it.triage_id)}" data-focus>Keep Raw Only</button>
+        </div>
+      </div>
+    `).join('');
+
+    list.querySelectorAll('.tr-toggle-edit').forEach((b) => {
+      b.addEventListener('click', () => {
+        const box = $(`edit-${b.dataset.tid}`);
+        if (box) box.hidden = !box.hidden;
+      });
+    });
+
+    list.querySelectorAll('.tr-confirm').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const tid = b.dataset.tid;
+        const box = $(`edit-${tid}`);
+        const overrides = {};
+        if (box && !box.hidden) {
+          overrides.room = box.querySelector('.ed-room').value;
+          overrides.person_id = box.querySelector('.ed-person').value;
+          overrides.case_id = box.querySelector('.ed-case').value.trim();
+          overrides.event_type = box.querySelector('.ed-type').value;
+          const phrase = box.querySelector('.ed-phrase').value.trim();
+          if (phrase) overrides.learn_phrase = phrase;
+        }
+        b.disabled = true;
+        try {
+          const res = await postJSON(`/api/libbyhd/triage/${encodeURIComponent(tid)}/confirm`, overrides);
+          toast(`Committed ${res.event.event_id}${res.learned_rule ? ` · Learned “${res.learned_rule.trigger_phrase}”` : ''}`);
+          await Promise.all([loadTriage(), loadRooms(), loadSummary()]);
+        } catch (err) {
+          toast(err.message);
+          b.disabled = false;
+        }
+      });
+    });
+
+    list.querySelectorAll('.tr-dismiss').forEach((b) => {
+      b.addEventListener('click', async () => {
+        try {
+          await postJSON(`/api/libbyhd/triage/${encodeURIComponent(b.dataset.tid)}/dismiss`, {});
+          toast('Kept raw without promoting to ledger');
+          await Promise.all([loadTriage(), loadRooms()]);
+        } catch (err) { toast(err.message); }
+      });
+    });
+  } catch {
+    sec.hidden = true;
+  }
+}
+
+/* ---------- 3. Office Rooms (Assembly Hall) & Call-Forward Drawer ---------- */
+async function loadRooms() {
+  const grid = $('rooms-grid');
+  try {
+    const res = await getJSON('/api/libbyhd/rooms');
+    cachedRooms = res.rooms || [];
+    health.rooms = true;
+    grid.innerHTML = cachedRooms.map((r) => `
+      <button class="room-card" data-room="${esc(r.id)}" data-focus style="box-shadow:inset 0 4px 0 ${esc(r.accent)}">
+        <div class="room-top">
+          <span class="room-name">${esc(r.name)}</span>
+          ${r.risk === 'urgent' ? '<span class="pill risk-urgent">URGENT</span>' : (r.risk === 'high' ? '<span class="pill risk-high">HIGH</span>' : '')}
+        </div>
+        <div class="room-sub">${esc(r.subtitle)}</div>
+        <div class="room-pills">
+          <span class="pill">${r.event_count} record${r.event_count === 1 ? '' : 's'}</span>
+          ${r.pending_triage ? `<span class="pill conf-medium">${r.pending_triage} in triage</span>` : ''}
+          ${r.missing_proof_count ? `<span class="pill conf-low">${r.missing_proof_count} confirm needed</span>` : ''}
+        </div>
+      </button>
+    `).join('');
+    grid.querySelectorAll('.room-card').forEach((c) => {
+      c.addEventListener('click', () => openRoomDossier(c.dataset.room));
+    });
+  } catch {
+    health.rooms = false;
+    grid.innerHTML = '<p class="muted">Could not load Office Rooms (restart Libby on port 7000 to activate new routes).</p>';
+  }
+}
+
+async function openRoomDossier(roomId) {
+  const modal = $('room-modal');
+  modal.hidden = false;
+  $('rm-body').innerHTML = '<p class="muted">Calling everyone into the room…</p>';
+  try {
+    const d = await getJSON(`/api/libbyhd/rooms/${encodeURIComponent(roomId)}`);
+    $('rm-badge').textContent = `OFFICE ROOM · ${d.person.name} (${d.person.id})`;
+    $('rm-title').textContent = d.room.name;
+    $('rm-sub').textContent = d.room.subtitle;
+    $('rm-body').innerHTML = `
+      <div class="dossier-box boundary-box">
+        <h4>Privacy &amp; Export Boundary</h4>
+        <div>${esc(d.privacy_boundary)}</div>
+      </div>
+      <div class="dossier-box">
+        <h4>Recommended Next Action</h4>
+        <div>${esc(d.next_action)}</div>
+      </div>
+      <div class="dossier-box">
+        <h4>Agencies &amp; Contacts</h4>
+        <div>${(d.agencies || []).map((a) => `<span class="pill" style="margin-right:6px;">${esc(a)}</span>`).join('') || '<span class="muted">None listed</span>'}</div>
+      </div>
+      <div class="dossier-box">
+        <h4>Witnesses on Call (${(d.witnesses || []).length})</h4>
+        ${(d.witnesses || []).map((w) => `<div style="margin-bottom:6px;"><strong>${esc(w.name)}</strong> — <span class="muted">${esc(w.role)}</span></div>`).join('')}
+      </div>
+      <div class="dossier-box">
+        <h4>Missing Evidence / Confirm Needed (${(d.missing_evidence || []).length})</h4>
+        ${d.missing_evidence?.length ? `<ul class="mini-list">${d.missing_evidence.map((m) => `<li>• ${esc(m)}</li>`).join('')}</ul>` : '<span class="muted">None flagged in this room.</span>'}
+      </div>
+      <div class="dossier-box">
+        <h4>Knowledge Graph Files (${(d.graph_docs || []).length})</h4>
+        ${d.graph_docs?.length ? `<ul class="mini-list">${d.graph_docs.map((g) => `<li><code>${esc(g.path)}</code> — <span class="muted">${esc(g.snippet)}</span></li>`).join('')}</ul>` : '<span class="muted">No synced graph docs matched yet.</span>'}
+      </div>
+      <div class="dossier-box">
+        <h4>Recent Ledger Records (${(d.events || []).length})</h4>
+        ${d.events?.length ? `<ul class="mini-list">${d.events.slice(0, 8).map((e) => `<li><code>${esc(e.event_id)}</code> [${esc(e.source_status)}] — ${esc(e.summary)}</li>`).join('')}</ul>` : '<span class="muted">No committed ledger events in this room yet.</span>'}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a class="act-btn act-primary" href="/?ask=${encodeURIComponent(`Open ${d.room.name} (${d.person.name}). Summarize verified facts, missing evidence, and next safe action.`)}">Call Libby into this Room →</a>
+        <a class="act-btn" href="/libbyhd#packets">Build Rule 6 Packet</a>
+      </div>
+    `;
+  } catch (err) {
+    $('rm-body').innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+  }
+}
+$('rm-close')?.addEventListener('click', () => { $('room-modal').hidden = true; });
+$('room-modal')?.addEventListener('click', (e) => { if (e.target === $('room-modal')) $('room-modal').hidden = true; });
+
+/* ---------- 4. Full-Screen Sky Node Brain (Interactive Living Constellation) ---------- */
+let skyData = null;
+let skyFilter = 'all';
+let skyPositions = [];
+
+async function openSkyBrain() {
+  $('sky-modal').hidden = false;
+  try {
+    skyData = await getJSON('/api/libbyhd/constellation');
+    drawSky();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function drawSky() {
+  const canvas = $('sky-canvas');
+  if (!canvas || !skyData) return;
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  const W = rect.width, H = rect.height;
+  const cx = W / 2, cy = H / 2;
+  const nodes = skyData.nodes.filter((n) => skyFilter === 'all' || n.group === skyFilter || n.id === 'hub_libby');
+  const idSet = new Set(nodes.map((n) => n.id));
+
+  // Concentric constellation layout: hub center -> ring1 people/systems -> ring2 rooms -> ring3 witnesses
+  const ringMap = { system: [], person: [], room: [], witness: [] };
+  for (const n of nodes) if (n.id !== 'hub_libby' && ringMap[n.group]) ringMap[n.group].push(n);
+
+  const pos = { hub_libby: { x: cx, y: cy } };
+  const placeRing = (arr, rx, ry, offset = 0) => {
+    arr.forEach((n, i) => {
+      const ang = (i / Math.max(1, arr.length)) * Math.PI * 2 + offset;
+      pos[n.id] = { x: cx + Math.cos(ang) * rx, y: cy + Math.sin(ang) * ry };
+    });
+  };
+  const minDim = Math.min(W, H);
+  placeRing([...ringMap.person, ...ringMap.system], minDim * 0.21, minDim * 0.19, -Math.PI / 2);
+  placeRing(ringMap.room, minDim * 0.37, minDim * 0.34, -Math.PI / 3);
+  placeRing(ringMap.witness, minDim * 0.45, minDim * 0.41, 0.2);
+
+  // Stars backdrop
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  for (let i = 0; i < 60; i++) {
+    const sx = ((i * 197) % 1000) / 1000 * W;
+    const sy = ((i * 353) % 1000) / 1000 * H;
+    ctx.beginPath(); ctx.arc(sx, sy, (i % 3 === 0 ? 1.5 : 0.9), 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Edges
+  ctx.lineWidth = 1.2;
+  for (const e of skyData.edges) {
+    if (!idSet.has(e.from) || !idSet.has(e.to)) continue;
+    const a = pos[e.from], b = pos[e.to];
+    if (!a || !b) continue;
+    ctx.strokeStyle = 'rgba(232,178,92,0.18)';
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+
+  // Nodes
+  skyPositions = [];
+  for (const n of nodes) {
+    const p = pos[n.id];
+    if (!p) continue;
+    skyPositions.push({ ...n, x: p.x, y: p.y, r: n.size || 16 });
+    ctx.save();
+    ctx.shadowColor = n.color || '#e8b25c';
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = n.color || '#e8b25c';
+    ctx.beginPath(); ctx.arc(p.x, p.y, (n.size || 16) * 0.65, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = '#f0ece4';
+    ctx.font = n.id === 'hub_libby' ? '600 14px Inter, sans-serif' : '500 12px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(n.label, p.x, p.y + (n.size || 16) * 0.65 + 16);
+  }
+}
+
+$('open-sky-btn')?.addEventListener('click', openSkyBrain);
+$('sky-close')?.addEventListener('click', () => { $('sky-modal').hidden = true; });
+document.querySelectorAll('.sf-btn').forEach((b) => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.sf-btn').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    skyFilter = b.dataset.group;
+    drawSky();
+  });
+});
+window.addEventListener('resize', () => { if (!$('sky-modal').hidden) drawSky(); });
+
+$('sky-canvas')?.addEventListener('mousemove', (ev) => {
+  const rect = ev.target.getBoundingClientRect();
+  const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+  const hit = skyPositions.find((n) => Math.hypot(n.x - mx, n.y - my) <= n.r + 6);
+  const tip = $('sky-tooltip');
+  if (hit) {
+    tip.textContent = `${hit.label} — ${hit.subtitle || hit.group}${hit.room_id ? ' (click to open room)' : ''}`;
+    tip.hidden = false;
+  } else {
+    tip.hidden = true;
+  }
+});
+$('sky-canvas')?.addEventListener('click', (ev) => {
+  const rect = ev.target.getBoundingClientRect();
+  const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+  const hit = skyPositions.find((n) => Math.hypot(n.x - mx, n.y - my) <= n.r + 6);
+  if (hit?.room_id) {
+    $('sky-modal').hidden = true;
+    openRoomDossier(hit.room_id);
+  }
+});
+
+/* ---------- 5. Nonverbal Handoff Mode ---------- */
+async function loadHandoff(mode = 'matthew_advocacy') {
+  const body = $('handoff-body');
+  body.innerHTML = '<p class="muted">Preparing calm handoff card…</p>';
+  try {
+    const d = await getJSON(`/api/libbyhd/handoff?mode=${encodeURIComponent(mode)}`);
+    body.innerHTML = `
+      <span class="eyebrow" style="color:${esc(d.accent)}">${esc(d.badge)}</span>
+      <h2>${esc(d.title)}</h2>
+      <div class="ho-alert">${esc(d.alert)}</div>
+      <ul class="ho-list">${(d.bullets || []).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
+      ${d.recent_observations?.length ? `
+        <div class="dossier-box">
+          <h4>Recent Logged Observations (Verbatim)</h4>
+          <ul class="mini-list">${d.recent_observations.map((o) => `<li><strong>${esc(o.when)}</strong> [${esc(o.status)}]: ${esc(o.summary)}${o.quote ? ` — <em>“${esc(o.quote)}”</em>` : ''}</li>`).join('')}</ul>
+        </div>` : ''}
+    `;
+  } catch (err) {
+    body.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+  }
+}
+$('open-handoff-btn')?.addEventListener('click', () => { $('handoff-modal').hidden = false; loadHandoff('matthew_advocacy'); });
+$('handoff-close')?.addEventListener('click', () => { $('handoff-modal').hidden = true; });
+document.querySelectorAll('.ho-tab').forEach((b) => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.ho-tab').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    loadHandoff(b.dataset.mode);
+  });
+});
+
+/* ---------- 6. Unified Search & Live Context Strip ---------- */
+let omniTimer = null;
+$('omni-search')?.addEventListener('input', () => {
+  clearTimeout(omniTimer);
+  const q = $('omni-search').value.trim();
+  const box = $('omni-results');
+  if (!q) { box.hidden = true; return; }
+  omniTimer = setTimeout(async () => {
+    try {
+      const d = await getJSON(`/api/libbyhd/search?q=${encodeURIComponent(q)}&limit=6`);
+      const parts = [];
+      if (d.graph?.length) parts.push('<div class="omni-group-h">FamilyOS Graph</div>', ...d.graph.map((g) => `<a class="omni-item" href="/libbyhd?search=${encodeURIComponent(q)}"><strong>${esc(g.title)}</strong> · <span class="muted">${esc(g.snippet)}</span></a>`));
+      if (d.events?.length) parts.push('<div class="omni-group-h">Ledger Events</div>', ...d.events.map((e) => `<a class="omni-item" href="/libbyhd#ledger"><code>${esc(e.event_id)}</code> (${esc(e.person_name)}) — ${esc(e.summary)}</a>`));
+      if (d.photos?.length) parts.push('<div class="omni-group-h">Photos &amp; OCR</div>', ...d.photos.map((p) => `<a class="omni-item" href="/gallery"><strong>${esc(p.title)}</strong> · <span class="muted">${esc(p.ocr_snippet || p.source)}</span></a>`));
+      box.innerHTML = parts.length ? parts.join('') : '<span class="muted">No matches found.</span>';
+      box.hidden = false;
+    } catch { box.hidden = true; }
+  }, 240);
+});
 
 async function loadCalendar() {
   const now = new Date();
@@ -80,82 +501,17 @@ async function loadCalendar() {
   try {
     const { events = [] } = await getJSON(`/api/calendar/events?start=${encodeURIComponent(localISO(start))}&end=${encodeURIComponent(localISO(end))}`);
     health.calendar = true;
-    const list = events
-      .map((e) => ({ ...e, s: parseEventDate(e.dtstart, e.is_utc), e: parseEventDate(e.dtend, e.is_utc) }))
-      .filter((e) => e.s)
-      .sort((a, b) => a.s - b.s);
-    cachedEvents = list;
+    const list = events.map((e) => ({ ...e, s: new Date(e.dtstart) })).filter((e) => !isNaN(e.s)).sort((a, b) => a.s - b.s);
+    const next = list.find((e) => e.s >= now);
+    $('now-mini').textContent = next ? `Next: ${fmtTime(next.s)} · ${next.summary || '(no title)'}` : 'Clear schedule right now.';
     const tomorrow = new Date(start); tomorrow.setDate(tomorrow.getDate() + 1);
     const today = list.filter((e) => e.s < tomorrow);
-    renderToday(today, now);
-    renderNow(list, now);
+    $('today-list').innerHTML = today.length
+      ? today.slice(0, 4).map((e) => `<li><strong>${esc(e.all_day ? 'All day' : fmtTime(e.s))}</strong> ${esc(e.summary || '(no title)')}</li>`).join('')
+      : '<li class="muted">Nothing on today’s calendar.</li>';
   } catch {
     health.calendar = false;
-    failed($('today-list'), 'your calendar');
-    failed($('now-body'), 'your calendar');
-  }
-}
-
-function renderToday(today, now) {
-  const ol = $('today-list');
-  if (!today.length) { ol.innerHTML = '<li class="muted">Nothing on the calendar today.</li>'; return; }
-  ol.innerHTML = today.map((e) => {
-    const past = e.e && e.e < now;
-    const when = e.all_day ? 'All day' : fmtTime(e.s);
-    return `<li class="${past ? 'past' : ''}"><span class="t-time">${esc(when)}</span>
-      <span><span class="t-title">${esc(e.summary || '(no title)')}</span>${e.location ? `<span class="t-where">${esc(e.location)}</span>` : ''}</span></li>`;
-  }).join('');
-}
-
-function renderNow(list, now) {
-  const body = $('now-body');
-  const heading = $('now-heading-label');
-  const personLabels = {
-    HOUSEHOLD: 'Now',
-    'USER-001': 'Now · Matthew (USER-001)',
-    'USER-002': 'Now · Kellsie (USER-002)',
-    'USER-003': 'Now · Callum (Baby A · left)',
-    'USER-004': 'Now · Finnley (Baby B · right)',
-  };
-  if (heading) heading.textContent = personLabels[activePerson] || 'Now';
-
-  if (activePerson === 'USER-003' || activePerson === 'USER-004') {
-    const ratios = cachedHomeSummary?.care_ratios;
-    const child = activePerson === 'USER-003' ? ratios?.callum : ratios?.finnley;
-    const safety = activePerson === 'USER-004'
-      ? 'Safety first: breathing, colour, or responsiveness changes override logging.'
-      : 'Individual Callum record (Baby A · left) — strictly separated from Finnley.';
-    body.innerHTML = `
-      <span class="now-kicker">${esc(child?.role || activePerson)} · Last 7 days</span>
-      <p class="now-title">${child ? `${child.feed_count} feeds · ${child.total_care_minutes} min care` : 'Ready to log'}</p>
-      <span class="now-meta">${esc(safety)}</span>`;
-    return;
-  }
-
-  const current = list.find((e) => !e.all_day && e.s <= now && e.e && e.e > now);
-  const next = list.find((e) => !e.all_day && e.s > now);
-  const hour = now.getHours();
-  const greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  if (current) {
-    body.innerHTML = `<span class="now-kicker">Happening now · until ${esc(fmtTime(current.e))}</span>
-      <p class="now-title">${esc(current.summary || '(no title)')}</p>
-      ${current.location ? `<span class="now-meta">${esc(current.location)}</span>` : ''}`;
-  } else if (next) {
-    const sameDay = next.s.toDateString() === now.toDateString();
-    const when = sameDay ? `${fmtTime(next.s)} · ${relative(now, next.s)}`
-      : next.s.toLocaleDateString([], { weekday: 'long' }) + ' · ' + fmtTime(next.s);
-    body.innerHTML = `<span class="now-kicker">Next up · ${esc(when)}</span>
-      <p class="now-title">${esc(next.summary || '(no title)')}</p>
-      ${next.location ? `<span class="now-meta">${esc(next.location)}</span>` : ''}`;
-  } else {
-    const sub = activePerson === 'USER-001'
-      ? 'One-tap or voice capture above preserves observations without relying on memory.'
-      : activePerson === 'USER-002'
-        ? 'Log trained caregiver coverage & protected rest blocks in Command Center.'
-        : 'Ask Libby anything below, or capture an event with one tap above.';
-    body.innerHTML = `<span class="now-kicker">${greet}</span>
-      <p class="now-title">Nothing scheduled this week.</p>
-      <span class="now-meta">${esc(sub)}</span>`;
+    $('today-list').innerHTML = '<li class="muted">Could not load calendar.</li>';
   }
 }
 
@@ -169,441 +525,121 @@ async function loadNotes() {
     for (const n of notes) {
       if (n.note_type === 'checklist' && Array.isArray(n.items)) {
         n.items.forEach((it, idx) => {
-          if (!it.done && it.text) {
-            items.push({
-              noteId: n.id,
-              index: idx,
-              bodyRevision: n.body_revision,
-              updatedAt: n.updated_at,
-              text: it.text,
-              note: n.title,
-              due: n.due_date,
-              toggleable: true,
-            });
-          }
+          if (!it.done && it.text) items.push({ noteId: n.id, index: idx, bodyRevision: n.body_revision, updatedAt: n.updated_at, text: it.text });
         });
-      } else if (n.due_date) {
-        items.push({ noteId: n.id, text: n.title || 'Untitled note', note: '', due: n.due_date, toggleable: false });
       }
     }
-    items.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
-    if (!items.length) { ul.innerHTML = '<li class="muted">No open to-dos. Add one below.</li>'; return; }
-    const todayStr = new Date().toISOString().slice(0, 10);
-    ul.innerHTML = items.slice(0, 7).map((i, idx) => {
-      const late = i.due && i.due.slice(0, 10) < todayStr;
-      const due = i.due ? new Date(i.due.slice(0, 10) + 'T12:00:00').toLocaleDateString([], { month: 'short', day: 'numeric' }) : '';
-      return `<li>
-        <button class="todo-toggle" data-todo-idx="${idx}" data-focus ${i.toggleable ? '' : 'disabled'} title="${i.toggleable ? 'Mark done' : 'Open in Notes'}"></button>
-        <span>${esc(i.text)}${i.note ? `<span class="from-note">${esc(i.note)}</span>` : ''}</span>
-        ${due ? `<span class="due ${late ? 'late' : ''}">${late ? 'Late · ' : ''}${esc(due)}</span>` : ''}
-      </li>`;
-    }).join('');
-    ul.querySelectorAll('.todo-toggle:not([disabled])').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const item = items[Number(btn.dataset.todoIdx)];
-        if (!item) return;
-        btn.classList.add('done');
-        btn.textContent = '✓';
+    ul.innerHTML = items.length
+      ? items.slice(0, 5).map((i, idx) => `<li><button class="todo-toggle" data-idx="${idx}" title="Mark done"></button><span>${esc(i.text)}</span></li>`).join('')
+      : '<li class="muted">No open to-dos.</li>';
+    ul.querySelectorAll('.todo-toggle').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const it = items[Number(b.dataset.idx)];
+        b.classList.add('done'); b.textContent = '✓';
         try {
-          await postJSON(`/api/notes/${encodeURIComponent(item.noteId)}/items/${item.index}/toggle`, {
-            text: item.text,
-            done: true,
-            body_revision: item.bodyRevision,
-            base_updated_at: item.updatedAt,
+          await postJSON(`/api/notes/${encodeURIComponent(it.noteId)}/items/${it.index}/toggle`, {
+            text: it.text, done: true, body_revision: it.bodyRevision, base_updated_at: it.updatedAt,
           });
           toast('To-do completed');
-          await loadNotes();
-        } catch (err) {
-          btn.classList.remove('done');
-          btn.textContent = '';
-          toast(`Could not update to-do: ${err.message}`);
-        }
+          loadNotes();
+        } catch (err) { toast(err.message); }
       });
     });
   } catch {
     health.notes = false;
-    failed(ul, 'your notes');
+    ul.innerHTML = '<li class="muted">Could not load notes.</li>';
   }
 }
 
-async function loadInbox(accounts) {
-  const box = $('inbox-body');
-  if (accounts === null) { failed(box, 'your email'); return; }
-  if (!accounts.length) {
-    box.innerHTML = `<p class="big-caption">No mailbox connected yet.</p>
-      <p class="muted">Connect Gmail in Email, and unread mail shows here.</p>`;
-    return;
-  }
-  try {
-    const [state, list] = await Promise.all([
-      getJSON('/api/email/unread-state'),
-      getJSON('/api/email/list?filter=unread&limit=3&cached_only=1'),
-    ]);
-    health.email = true;
-    const n = state.unread_count ?? 0;
-    const mails = (list.emails || []).slice(0, 3);
-    box.innerHTML = `<div><span class="big-number">${n}</span> <span class="big-caption">unread</span></div>
-      ${mails.length ? `<ul class="mail">${mails.map((m) => `<li><span class="from">${esc((m.from_name || m.from || '').split('<')[0].trim())}</span> · ${esc(m.subject || '(no subject)')}</li>`).join('')}</ul>` : ''}`;
-  } catch {
-    health.email = false;
-    failed(box, 'your email');
-  }
-}
-
-async function loadHomeSummary() {
-  const strip = $('photos-strip');
-  const meta = $('photos-meta');
-  const urgentEl = $('urgent-strip');
-  const waitEl = $('waiting-strip');
-  const ratioPill = $('care-ratio-pill');
-  try {
-    const data = await getJSON('/api/libbyhd/home-summary');
-    cachedHomeSummary = data;
-    health.libbyhd = true;
-
-    // Photos strip
-    const p = data.photos || {};
-    if (meta) {
-      meta.textContent = `${p.total || 0} photos${p.active_shares ? ` · ${p.active_shares} shared` : ''}`;
-    }
-    const recent = p.recent || [];
-    if (strip) {
-      strip.innerHTML = recent.length
-        ? recent.map((img) => `<a href="/gallery" data-focus title="${esc(img.title)}"><img src="${esc(img.url)}" alt="${esc(img.title)}" loading="lazy"></a>`).join('')
-        : '<p class="muted" style="grid-column:1/-1;margin:0;">No photos imported yet. Open Gallery → Cloud &amp; Share.</p>';
-    }
-
-    // Separate Callum vs Finnley live stats + auto ratio
-    const c = data.care_ratios?.callum;
-    const f = data.care_ratios?.finnley;
-    const r = data.care_ratios?.ratios;
-    if (c && $('callum-stat')) {
-      $('callum-stat').textContent = c.care_event_count
-        ? `${c.feed_count} feeds · ${c.total_care_minutes}m (7d)`
-        : 'Separate record · 0 logged (7d)';
-    }
-    if (f && $('finnley-stat')) {
-      $('finnley-stat').textContent = f.care_event_count
-        ? `${f.feed_count} feeds · ${f.total_care_minutes}m${f.choking_or_regurg_count ? ` · ${f.choking_or_regurg_count} episode${f.choking_or_regurg_count > 1 ? 's' : ''}` : ''}`
-        : 'Separate record · 0 logged (7d)';
-    }
-    if (ratioPill) {
-      const ratioVal = r?.finnley_to_callum_total_care ?? r?.finnley_to_callum_avg_feed;
-      if (ratioVal !== null && ratioVal !== undefined) {
-        ratioPill.textContent = `Finnley:Callum ${ratioVal}x`;
-        ratioPill.hidden = false;
-      } else {
-        ratioPill.hidden = true;
-      }
-    }
-
-    // Urgent NOW items from FamilyOS Knowledge Graph
-    const urgent = data.graph?.urgent_now || [];
-    if (urgentEl) {
-      if (urgent.length) {
-        urgentEl.hidden = false;
-        urgentEl.innerHTML = urgent.slice(0, 2).map((row) =>
-          `<div><span class="u-tag">${esc(row.priority || 'NOW')}</span>${esc(row.case || row.task)} — <span class="muted">${esc(row.waiting_on || '')}</span></div>`
-        ).join('');
-      } else {
-        urgentEl.hidden = true;
-      }
-    }
-
-    // Waiting On strip inside Inbox card
-    const waiting = data.graph?.waiting_on || [];
-    if (waitEl) {
-      if (waiting.length) {
-        waitEl.hidden = false;
-        waitEl.innerHTML = `<strong>Waiting on</strong>${waiting.slice(0, 2).map((w) => `<div>• ${esc(w.slice(0, 110))}</div>`).join('')}`;
-      } else {
-        waitEl.hidden = true;
-      }
-    }
-  } catch {
-    health.libbyhd = false;
-    if (strip) failed(strip, 'your photos');
-  }
-}
-
-async function loadConnections() {
-  const safe = (p) => p.then((v) => v).catch(() => null);
-  const [models, mail, cal, gmedia, immich] = await Promise.all([
-    safe(getJSON('/api/model-endpoints')),
-    safe(getJSON('/api/email/accounts')),
-    safe(getJSON('/api/calendar/config/accounts')),
-    safe(getJSON('/api/gallery/google/status')),
-    safe(getJSON('/api/gallery/immich/status')),
-  ]);
-  const mailAccounts = mail ? (mail.accounts || []) : null;
-  const calAccounts = cal ? (cal.accounts || []) : null;
-  const eps = Array.isArray(models) ? models : (models && models.endpoints) || null;
-
-  const row = (name, stateCls, text, fix) => `
-    <li class="${stateCls}"><span class="dot"></span>
-      <span><span class="name">${name}</span> <span class="state">· ${esc(text)}</span></span>
-      ${fix ? `<a class="fix" href="${fix}" data-focus>Set up</a>` : ''}
-    </li>`;
-
-  const items = [];
-  if (eps === null) items.push(row('AI models', 'bad', 'could not check', ''));
-  else if (eps.length) items.push(row('AI models', 'ok', eps.map((e) => e.name || e.provider || 'endpoint').slice(0, 2).join(', '), ''));
-  else items.push(row('AI models', 'off', 'none yet', '/?libby=models'));
-
-  if (mailAccounts === null) items.push(row('Email', 'bad', 'could not check', ''));
-  else if (mailAccounts.length) items.push(row('Email', 'ok', `${mailAccounts.length} mailbox${mailAccounts.length > 1 ? 'es' : ''}`, ''));
-  else items.push(row('Email', 'off', 'not connected', '/email'));
-
-  if (calAccounts === null) items.push(row('Calendar', 'bad', 'could not check', ''));
-  else if (calAccounts.length) items.push(row('Calendar', 'ok', `${calAccounts.length} synced`, ''));
-  else items.push(row('Calendar', 'ok', 'local calendar', ''));
-
-  if (gmedia === null) items.push(row('Photos & Drive', 'bad', 'could not check', ''));
-  else if (gmedia.connected) items.push(row('Photos & Drive', 'ok', gmedia.account_email || 'connected', ''));
-  else items.push(row('Photos & Drive', 'off', gmedia.configured ? 'ready to connect' : 'not configured', '/gallery'));
-
-  if (immich && immich.configured) {
-    items.push(row('Immich', 'ok', immich.base_url.replace(/^https?:\/\//, ''), ''));
-  }
-
-  $('links-list').innerHTML = items.join('');
-  health.connections = !!(eps && mailAccounts && calAccounts && gmedia);
-  return mailAccounts;
-}
-
-/* ---------- status ---------- */
-function updateMode() {
-  const vals = Object.values(health);
-  const anyDown = vals.some((v) => v === false);
-  const el = $('mode');
-  let state, label;
-  if (!navigator.onLine) { state = 'local'; label = 'Local'; }
-  else if (anyDown) { state = 'degraded'; label = 'Degraded'; }
-  else { state = 'online'; label = 'Online'; }
-  el.dataset.state = state;
-  $('mode-label').textContent = label;
-  $('strip-health').textContent = `Updated ${fmtTime(new Date())}`;
-}
-
-async function refresh() {
-  const mailAccounts = await loadConnections();
-  await Promise.all([loadCalendar(), loadNotes(), loadInbox(mailAccounts), loadHomeSummary()]);
-  renderNow(cachedEvents, new Date());
-  updateMode();
-}
-
-/* ---------- person view switcher ---------- */
-document.querySelectorAll('.ps-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.ps-btn').forEach((b) => {
-      b.classList.remove('active');
-      b.setAttribute('aria-selected', 'false');
-    });
-    btn.classList.add('active');
-    btn.setAttribute('aria-selected', 'true');
-    activePerson = btn.dataset.person || 'HOUSEHOLD';
-    renderNow(cachedEvents, new Date());
-  });
-});
-
-/* ---------- ask Libby ---------- */
-$('ask-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const q = $('ask-input').value.trim();
-  location.href = q ? `/?ask=${encodeURIComponent(q)}` : '/';
-});
-
-/* ---------- quick add to-do ---------- */
 $('quick-todo-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const inp = $('quick-todo-input');
   const text = inp.value.trim();
   if (!text) return;
-  inp.disabled = true;
   try {
-    // Append to first active checklist note, or create a "Libby Quick To-dos" checklist
     const existing = cachedNotes.find((n) => n.note_type === 'checklist');
-    if (existing) {
-      await postJSON(`/api/notes/${encodeURIComponent(existing.id)}/items`, { text });
-    } else {
-      await postJSON('/api/notes', {
-        title: 'Libby Quick To-dos',
-        note_type: 'checklist',
-        content: `- [ ] ${text}`,
-      });
-    }
+    if (existing) await postJSON(`/api/notes/${encodeURIComponent(existing.id)}/items`, { text });
+    else await postJSON('/api/notes', { title: 'Libby Quick To-dos', note_type: 'checklist', content: `- [ ] ${text}` });
     inp.value = '';
     toast('To-do added');
-    await loadNotes();
-  } catch (err) {
-    toast(`Could not add to-do: ${err.message}`);
-  } finally {
-    inp.disabled = false;
-    inp.focus();
-  }
+    loadNotes();
+  } catch (err) { toast(err.message); }
 });
 
-/* ---------- unified instant search (Graph + Events + OCR Photos) ---------- */
-let omniTimer = null;
-const omniInput = $('omni-search');
-const omniBox = $('omni-results');
-omniInput?.addEventListener('input', () => {
-  clearTimeout(omniTimer);
-  const q = omniInput.value.trim();
-  if (!q) { omniBox.hidden = true; omniBox.innerHTML = ''; return; }
-  omniTimer = setTimeout(async () => {
-    try {
-      const data = await getJSON(`/api/libbyhd/search?q=${encodeURIComponent(q)}&limit=6`);
-      const parts = [];
-      if (data.graph?.length) {
-        parts.push('<div class="omni-group-h">FamilyOS Knowledge Graph</div>');
-        for (const g of data.graph) {
-          parts.push(`<a class="omni-item" href="/libbyhd?search=${encodeURIComponent(q)}"><strong>${esc(g.title)}</strong><span class="omni-snip">${esc(g.snippet || g.path)}</span></a>`);
-        }
-      }
-      if (data.events?.length) {
-        parts.push('<div class="omni-group-h">Evidence &amp; Care Ledger</div>');
-        for (const ev of data.events) {
-          parts.push(`<a class="omni-item" href="/libbyhd#ledger"><strong>${esc(ev.event_id)} · ${esc(ev.person_name)}</strong><span class="omni-snip">${esc(ev.summary)}</span></a>`);
-        }
-      }
-      if (data.photos?.length) {
-        parts.push('<div class="omni-group-h">Photos &amp; OCR</div>');
-        for (const ph of data.photos) {
-          parts.push(`<a class="omni-item" href="/gallery"><strong>${esc(ph.title)}</strong><span class="omni-snip">${esc(ph.ocr_snippet || ph.source)}</span></a>`);
-        }
-      }
-      if (!parts.length) parts.push('<div class="muted" style="font-size:.85em;">No matches in graph, ledger, or photos.</div>');
-      omniBox.innerHTML = parts.join('');
-      omniBox.hidden = false;
-    } catch {
-      omniBox.hidden = true;
-    }
-  }, 240);
-});
-document.addEventListener('click', (e) => {
-  if (omniBox && !omniBox.hidden && !omniBox.contains(e.target) && e.target !== omniInput) omniBox.hidden = true;
-});
-
-/* ---------- One-Tap & Voice Capture Modal ---------- */
-const capModal = $('cap-modal');
-function openCapture({ person = 'USER-001', type = 'observation', caseId = 'MATTHEW', title = 'Capture Event', startVoice = false } = {}) {
-  $('cap-modal-title').textContent = title;
-  $('cap-person').value = person;
-  $('cap-type').value = type;
-  $('cap-case').value = caseId;
-  $('cap-summary').value = '';
-  $('cap-quote').value = '';
-  $('cap-duration').value = '';
-  $('cap-money').value = '';
-  $('cap-contact').value = '';
-  $('cap-flag-choking').checked = false;
-  $('cap-flag-svt').checked = false;
-  $('cap-status').textContent = 'Auto-creates EVT + paired COST record.';
-  capModal.hidden = false;
-  $('cap-summary').focus();
-  if (startVoice) startVoiceDictation();
-}
-
-$('cap-callum-feed')?.addEventListener('click', () => openCapture({ person: 'USER-003', type: 'feed', caseId: 'CALLUM', title: 'Log Callum Feed (Baby A · left)' }));
-$('cap-finnley-feed')?.addEventListener('click', () => openCapture({ person: 'USER-004', type: 'feed', caseId: 'FINNLEY_CARE', title: 'Log Finnley Feed / Care (Baby B · right)' }));
-$('cap-voice-note')?.addEventListener('click', () => openCapture({ person: activePerson === 'HOUSEHOLD' ? 'USER-001' : activePerson, type: 'observation', caseId: activePerson === 'USER-004' ? 'FINNLEY_CARE' : 'MATTHEW', title: 'Voice / Verbatim Quote Capture', startVoice: true }));
-$('cap-cost-log')?.addEventListener('click', () => openCapture({ person: 'USER-001', type: 'call', caseId: 'ODSP', title: 'Log Call, Cost or Support Event' }));
-$('cap-close')?.addEventListener('click', () => { capModal.hidden = true; });
-capModal?.addEventListener('click', (e) => { if (e.target === capModal) capModal.hidden = true; });
-
-function startVoiceDictation() {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const mic = $('cap-mic-btn');
-  if (!SR) { toast('Browser speech dictation unavailable — type directly'); return; }
-  const rec = new SR();
-  rec.lang = 'en-CA';
-  rec.interimResults = false;
-  mic?.classList.add('recording');
-  rec.onresult = (ev) => {
-    const transcript = ev.results?.[0]?.[0]?.transcript || '';
-    if (transcript) {
-      if (!$('cap-summary').value) $('cap-summary').value = transcript;
-      $('cap-quote').value = $('cap-quote').value ? `${$('cap-quote').value} ${transcript}` : transcript;
-    }
-  };
-  rec.onend = () => mic?.classList.remove('recording');
-  rec.onerror = () => mic?.classList.remove('recording');
-  rec.start();
-}
-$('cap-mic-btn')?.addEventListener('click', startVoiceDictation);
-
-$('cap-form')?.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const st = $('cap-status');
-  st.textContent = 'Saving…';
+async function loadSummary() {
   try {
-    const duration = $('cap-duration').value;
-    const money = $('cap-money').value;
-    const res = await postJSON('/api/libbyhd/events', {
-      person_id: $('cap-person').value,
-      event_type: $('cap-type').value,
-      case_id: $('cap-case').value,
-      source_status: $('cap-source-status').value,
-      summary: $('cap-summary').value.trim(),
-      verbatim_quote: $('cap-quote').value.trim(),
-      contact: $('cap-contact').value.trim(),
-      duration_minutes: duration !== '' ? Number(duration) : null,
-      care_flags: {
-        choking: $('cap-flag-choking').checked,
-        svt_check: $('cap-flag-svt').checked,
-      },
-      cost: {
-        money_amount: money !== '' ? Number(money) : null,
-        time_minutes: duration !== '' ? Number(duration) : null,
-      },
-    });
-    capModal.hidden = true;
-    toast(`Saved ${res.event.event_id} (+ ${res.event.cost?.cost_id || 'cost'})`);
-    await loadHomeSummary();
-    renderNow(cachedEvents, new Date());
-  } catch (err) {
-    st.textContent = err.message;
-  }
-});
+    const d = await getJSON('/api/libbyhd/home-summary');
+    const recent = d.photos?.recent || [];
+    $('photos-strip').innerHTML = recent.length
+      ? recent.map((img) => `<a href="/gallery" title="${esc(img.title)}"><img src="${esc(img.url)}" alt="${esc(img.title)}" loading="lazy"></a>`).join('')
+      : '<span class="muted" style="grid-column:1/-1;font-size:.82em;">No photos yet · Open Gallery</span>';
 
-/* ---------- arrow-key / TV remote navigation ---------- */
-function focusables() {
-  return [...document.querySelectorAll('[data-focus]')].filter((el) => el.offsetParent !== null);
+    const ratio = d.care_ratios?.ratios?.finnley_to_callum_total_care ?? d.care_ratios?.ratios?.finnley_to_callum_avg_feed;
+    const rc = $('ratio-chip');
+    if (rc && ratio !== null && ratio !== undefined) {
+      rc.textContent = `Finnley:Callum ${ratio}x (7d)`;
+      rc.hidden = false;
+    }
+
+    const wait = d.graph?.waiting_on || [];
+    $('waiting-list').innerHTML = wait.length
+      ? `<strong style="color:var(--gold);font-size:.82em;">WAITING ON</strong>${wait.slice(0, 2).map((w) => `<div>• ${esc(w.slice(0, 95))}</div>`).join('')}`
+      : '';
+  } catch {}
 }
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && capModal && !capModal.hidden) { capModal.hidden = true; return; }
-  if (capModal && !capModal.hidden) return;
-  const dirs = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-  const d = dirs[e.key];
-  if (!d) return;
-  const cur = document.activeElement;
-  if (cur && (cur.tagName === 'INPUT' || cur.tagName === 'TEXTAREA')) {
-    const atStart = cur.selectionStart === 0 && cur.selectionEnd === 0;
-    const atEnd = cur.selectionStart === cur.value.length;
-    if ((e.key === 'ArrowLeft' && !atStart) || (e.key === 'ArrowRight' && !atEnd)) return;
-  }
-  const all = focusables();
-  if (!all.length) return;
-  if (!cur || !all.includes(cur)) { all[0].focus(); e.preventDefault(); return; }
-  const r = cur.getBoundingClientRect();
-  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-  let best = null, bestScore = Infinity;
-  for (const el of all) {
-    if (el === cur) continue;
-    const b = el.getBoundingClientRect();
-    const dx = b.left + b.width / 2 - cx, dy = b.top + b.height / 2 - cy;
-    const along = dx * d[0] + dy * d[1];
-    if (along <= 4) continue;
-    const across = Math.abs(dx * d[1] + dy * d[0]);
-    const score = along + across * 2.5;
-    if (score < bestScore) { bestScore = score; best = el; }
-  }
-  if (best) { best.focus(); e.preventDefault(); }
-});
 
-window.addEventListener('online', updateMode);
-window.addEventListener('offline', updateMode);
+async function loadConnectionsAndInbox() {
+  const safe = (p) => p.then((v) => v).catch(() => null);
+  const [models, mail, gmedia, immich] = await Promise.all([
+    safe(getJSON('/api/model-endpoints')),
+    safe(getJSON('/api/email/accounts')),
+    safe(getJSON('/api/gallery/google/status')),
+    safe(getJSON('/api/gallery/immich/status')),
+  ]);
+  const eps = Array.isArray(models) ? models : (models && models.endpoints) || null;
+  const accounts = mail ? (mail.accounts || []) : null;
+
+  const row = (name, cls, text, fix) => `<li class="${cls}"><span class="dot"></span><span>${name} · <span class="muted">${esc(text)}</span></span>${fix ? `<a class="fix" href="${fix}">Set up</a>` : ''}</li>`;
+  const rows = [];
+  rows.push(eps === null ? row('AI', 'bad', 'offline', '') : (eps.length ? row('AI', 'ok', eps[0].name || 'ready', '') : row('AI', 'off', 'none', '/?libby=models')));
+  rows.push(accounts === null ? row('Email', 'bad', 'offline', '') : (accounts.length ? row('Email', 'ok', `${accounts.length} linked`, '') : row('Email', 'off', 'not linked', '/email')));
+  rows.push(gmedia === null ? row('Photos & Drive', 'bad', 'restart needed', '') : (gmedia.connected ? row('Photos & Drive', 'ok', gmedia.account_email || 'connected', '') : row('Photos & Drive', 'off', gmedia.configured ? 'ready' : 'setup', '/gallery')));
+  if (immich?.configured) rows.push(row('Immich', 'ok', 'connected', ''));
+  $('links-list').innerHTML = rows.join('');
+
+  const inbox = $('inbox-body');
+  if (accounts && accounts.length) {
+    try {
+      const st = await getJSON('/api/email/unread-state');
+      inbox.innerHTML = `<strong style="font-family:var(--serif);font-size:1.8em;">${st.unread_count ?? 0}</strong> <span class="muted">unread</span>`;
+    } catch { inbox.innerHTML = '<span class="muted">Could not load mail.</span>'; }
+  } else {
+    inbox.innerHTML = '<span class="muted">No mailbox connected yet.</span>';
+  }
+}
+
+function updateMode() {
+  const anyDown = Object.values(health).some((v) => v === false);
+  const el = $('mode');
+  const state = !navigator.onLine ? 'local' : (anyDown ? 'degraded' : 'online');
+  el.dataset.state = state;
+  $('mode-label').textContent = state === 'online' ? 'Online' : (state === 'local' ? 'Local' : 'Degraded');
+  $('strip-health').textContent = `Updated ${fmtTime(new Date())}`;
+}
+
+async function refresh() {
+  await loadRooms();
+  await Promise.all([loadTriage(), loadCalendar(), loadNotes(), loadSummary(), loadConnectionsAndInbox()]);
+  updateMode();
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    $('room-modal').hidden = true;
+    $('sky-modal').hidden = true;
+    $('handoff-modal').hidden = true;
+  }
+});
 
 tick();
 setInterval(tick, 15000);

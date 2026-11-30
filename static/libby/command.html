@@ -23,9 +23,10 @@
       <button class="tab" data-tab="care" role="tab">Callum vs. Finnley Care</button>
       <button class="tab" data-tab="ledger" role="tab">Event &amp; Cost Ledger</button>
       <button class="tab" data-tab="packets" role="tab">Packet Builder (Rule 6)</button>
+      <button class="tab" data-tab="witnesses" role="tab">Witness Bench &amp; Rules</button>
     </div>
     <div class="top-right">
-      <a class="nav-pill" href="/home">← Home Board</a>
+      <a class="nav-pill" href="/home">← Front Door</a>
       <a class="nav-pill" href="/gallery">Photos &amp; Cloud</a>
       <a class="nav-pill gold" href="/">Ask Libby</a>
     </div>
@@ -271,6 +272,27 @@
           <button id="pkt-copy-btn" class="btn" style="display:none;">Copy Markdown</button>
         </div>
         <pre id="pkt-output" class="pkt-output" hidden></pre>
+      </div>
+    </section>
+
+    <!-- TAB 5: Witness Bench & Self-Learning Routing Rules -->
+    <section id="panel-witnesses" class="panel" hidden>
+      <div class="card">
+        <div class="card-h">
+          Witness Bench · SME Testimony Boundaries
+          <span class="pill">Can Testify vs. Cannot Testify</span>
+        </div>
+        <p class="muted">Every subject-matter witness in LibbyHD carries explicit testimony boundaries so clinical, advocacy, and commercial records stay grounded, cited, and separated.</p>
+        <div id="witness-grid" class="witness-grid"><p class="muted">Loading Witness Bench…</p></div>
+      </div>
+
+      <div class="card">
+        <div class="card-h">
+          Self-Learning Routing Rules (Corrections Log)
+          <a class="nav-pill" href="/home">Teach via Front Door →</a>
+        </div>
+        <p class="muted">Whenever you correct a Triage card on the Front Door and save a trigger phrase, Libby remembers it here and applies it automatically to future messy inputs.</p>
+        <div id="rules-list" class="table-wrap"><p class="muted">Loading learned rules…</p></div>
       </div>
     </section>
   </main>

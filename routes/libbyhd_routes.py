@@ -14,9 +14,22 @@ from core.database import (
     GalleryImage,
     GalleryShare,
     LibbyAuditLog,
+    LibbyCorrectionRule,
     LibbyCostRecord,
     LibbyEvent,
+    LibbyTriageItem,
     SessionLocal,
+)
+from services.libby_router import (
+    OFFICE_ROOMS,
+    WITNESS_BENCH,
+    build_constellation_graph,
+    build_nonverbal_handoff,
+    build_room_dossier,
+    confirm_triage_item,
+    list_office_rooms_status,
+    route_messy_input,
+    triage_to_dict,
 )
 from services.libbyhd_service import (
     LIBBY_CASES,
@@ -478,6 +491,226 @@ def setup_libbyhd_routes() -> APIRouter:
                     "case_count": len(graph.get("cases") or []),
                 },
             }
+        finally:
+            db.close()
+
+    # ------------------------------------------------------------------
+    # North Star: Messy Input -> Intent Router -> Triage Queue & Learning
+    # ------------------------------------------------------------------
+
+    @router.post("/intake")
+    async def libbyhd_messy_intake(request: Request):
+        """Accept natural messy text, voice transcript, screenshot, or file (JSON or multipart).
+
+        Never mutates the Event Ledger silently — creates a pending Triage Item with
+        inferred room/person/case/uncertainty for 1-tap Confirm or Correct & Learn.
+        """
+        user = _caller(request)
+        ctype = (request.headers.get("content-type") or "").lower()
+        raw_text = ""
+        channel = "front_door"
+        hint_room = None
+        att_name = None
+        att_bytes = None
+        att_mime = None
+
+        if "multipart/form-data" in ctype:
+            form = await request.form()
+            raw_text = str(form.get("text") or "")
+            channel = str(form.get("channel") or "drop")
+            hint_room = str(form.get("hint_room") or "").strip() or None
+            file = form.get("file")
+            if file and hasattr(file, "read"):
+                att_bytes = await file.read()
+                att_name = getattr(file, "filename", None) or "attachment"
+                att_mime = getattr(file, "content_type", None)
+        else:
+            data = await request.json()
+            raw_text = str(data.get("text") or "")
+            channel = str(data.get("channel") or "front_door")
+            hint_room = (data.get("hint_room") or "").strip() or None
+
+        db = SessionLocal()
+        try:
+            item = route_messy_input(
+                db,
+                user,
+                raw_text,
+                channel=channel,
+                attachment_name=att_name,
+                attachment_bytes=att_bytes,
+                attachment_mime=att_mime,
+                hint_room=hint_room,
+            )
+            return {"ok": True, "item": item}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            db.close()
+
+    @router.get("/triage")
+    async def libbyhd_list_triage(
+        request: Request,
+        status: str = Query("pending"),
+        limit: int = Query(50, ge=1, le=200),
+    ):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            q = _owner_q(db.query(LibbyTriageItem), LibbyTriageItem, user)
+            if status and status != "all":
+                q = q.filter(LibbyTriageItem.status == status)
+            rows = q.order_by(LibbyTriageItem.created_at.desc()).limit(limit).all()
+            return {"ok": True, "items": [triage_to_dict(r) for r in rows]}
+        finally:
+            db.close()
+
+    @router.post("/triage/{triage_id}/confirm")
+    async def libbyhd_confirm_triage(request: Request, triage_id: str):
+        user = _caller(request)
+        try:
+            overrides = await request.json()
+        except Exception:
+            overrides = {}
+        db = SessionLocal()
+        try:
+            item = _owner_q(
+                db.query(LibbyTriageItem).filter(LibbyTriageItem.triage_id == triage_id),
+                LibbyTriageItem,
+                user,
+            ).first()
+            if not item:
+                raise HTTPException(404, "Triage item not found")
+            return confirm_triage_item(db, user, item, overrides=overrides)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            db.close()
+
+    @router.post("/triage/{triage_id}/dismiss")
+    async def libbyhd_dismiss_triage(request: Request, triage_id: str):
+        """Archive a pending triage item without deleting the raw captured record."""
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            item = _owner_q(
+                db.query(LibbyTriageItem).filter(LibbyTriageItem.triage_id == triage_id),
+                LibbyTriageItem,
+                user,
+            ).first()
+            if not item:
+                raise HTTPException(404, "Triage item not found")
+            item.status = "dismissed"
+            item.resolved_at = datetime.utcnow()
+            _write_audit(db, user, "triage", triage_id, "dismissed", actor=user or "Matthew", reason="Raw kept; not promoted to ledger")
+            db.commit()
+            return {"ok": True, "triage_id": triage_id}
+        finally:
+            db.close()
+
+    @router.get("/rules")
+    async def libbyhd_list_rules(request: Request):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            rows = _owner_q(
+                db.query(LibbyCorrectionRule).filter(LibbyCorrectionRule.is_active == True),
+                LibbyCorrectionRule,
+                user,
+            ).order_by(LibbyCorrectionRule.times_applied.desc(), LibbyCorrectionRule.created_at.desc()).all()
+            return {
+                "ok": True,
+                "rules": [
+                    {
+                        "id": r.id,
+                        "trigger_phrase": r.trigger_phrase,
+                        "target_room": r.target_room,
+                        "target_person_id": r.target_person_id,
+                        "target_case_id": r.target_case_id,
+                        "target_event_type": r.target_event_type,
+                        "reason": r.reason,
+                        "times_applied": r.times_applied or 0,
+                    }
+                    for r in rows
+                ],
+            }
+        finally:
+            db.close()
+
+    @router.delete("/rules/{rule_id}")
+    async def libbyhd_delete_rule(request: Request, rule_id: str):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            r = _owner_q(
+                db.query(LibbyCorrectionRule).filter(LibbyCorrectionRule.id == rule_id),
+                LibbyCorrectionRule,
+                user,
+            ).first()
+            if not r:
+                raise HTTPException(404, "Rule not found")
+            r.is_active = False
+            db.commit()
+            return {"ok": True, "id": rule_id}
+        finally:
+            db.close()
+
+    # ------------------------------------------------------------------
+    # Office Rooms (Call-Forward), Witness Bench, Sky Brain & Handoff
+    # ------------------------------------------------------------------
+
+    @router.get("/rooms")
+    async def libbyhd_list_rooms(request: Request):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            return {"ok": True, "rooms": list_office_rooms_status(db, user)}
+        finally:
+            db.close()
+
+    @router.get("/rooms/{room_id}")
+    async def libbyhd_get_room(request: Request, room_id: str):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            return build_room_dossier(db, user, room_id)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc))
+        finally:
+            db.close()
+
+    @router.get("/witnesses")
+    async def libbyhd_witness_bench(request: Request):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            ev_q = _owner_q(db.query(LibbyEvent).filter(LibbyEvent.is_active == True), LibbyEvent, user)
+            counts: Dict[str, int] = {}
+            for e in ev_q.all():
+                counts[e.sme_assigned] = counts.get(e.sme_assigned, 0) + 1
+            witnesses = [{**w, "assigned_count": counts.get(w["sme_id"], 0)} for w in WITNESS_BENCH]
+            return {"ok": True, "witnesses": witnesses}
+        finally:
+            db.close()
+
+    @router.get("/constellation")
+    async def libbyhd_constellation(request: Request):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            return build_constellation_graph(db, user)
+        finally:
+            db.close()
+
+    @router.get("/handoff")
+    async def libbyhd_nonverbal_handoff(
+        request: Request,
+        mode: str = Query("matthew_advocacy"),
+    ):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            return build_nonverbal_handoff(db, user, mode=mode)
         finally:
             db.close()
 

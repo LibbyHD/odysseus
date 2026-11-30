@@ -552,6 +552,51 @@ class LibbyAuditLog(Base):
     created_at  = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
+class LibbyTriageItem(TimestampMixin, Base):
+    """LibbyHD Intent Router -> Triage Queue (messy input preserved raw, inferred action pending confirmation)."""
+    __tablename__ = "libby_triage_items"
+
+    id                    = Column(String, primary_key=True, index=True)
+    triage_id             = Column(String(64), nullable=False, unique=True, index=True)
+    owner                 = Column(String, nullable=True, index=True)
+    channel               = Column(String(32), nullable=False, default="front_door")
+    raw_text              = Column(Text, nullable=False, default="")
+    attachment_name       = Column(String, nullable=True)
+    attachment_sha256     = Column(String(64), nullable=True)
+    attachment_gallery_id = Column(String, nullable=True)
+    attachment_ocr_text   = Column(Text, nullable=True, default="")
+    inferred_intent       = Column(String(40), nullable=False, default="log_event")
+    inferred_room         = Column(String(64), nullable=False, default="household_ops")
+    inferred_person_id    = Column(String(32), nullable=False, default="USER-001")
+    inferred_case_id      = Column(String(64), nullable=False, default="RECORDS")
+    inferred_event_type   = Column(String(40), nullable=False, default="observation")
+    inferred_source_status= Column(String(48), nullable=False, default="intake_reported")
+    confidence            = Column(String(16), nullable=False, default="medium")  # high | medium | low
+    uncertainty_notes     = Column(Text, nullable=True, default="[]")             # JSON list of strings
+    proposed_action_json  = Column(Text, nullable=True, default="{}")             # JSON proposed fields
+    matched_rules_json    = Column(Text, nullable=True, default="[]")             # JSON list of learned rule IDs
+    status                = Column(String(32), nullable=False, default="pending", index=True)
+    committed_event_id    = Column(String(64), nullable=True)
+    resolved_at           = Column(DateTime, nullable=True)
+
+
+class LibbyCorrectionRule(TimestampMixin, Base):
+    """Self-learning routing correction / user definition rule (corrections-log.md)."""
+    __tablename__ = "libby_correction_rules"
+
+    id                = Column(String, primary_key=True, index=True)
+    owner             = Column(String, nullable=True, index=True)
+    trigger_phrase    = Column(String(160), nullable=False, index=True)
+    target_room       = Column(String(64), nullable=True)
+    target_person_id  = Column(String(32), nullable=True)
+    target_case_id    = Column(String(64), nullable=True)
+    target_event_type = Column(String(40), nullable=True)
+    target_intent     = Column(String(40), nullable=True)
+    reason            = Column(Text, nullable=True, default="")
+    times_applied     = Column(Integer, default=0, nullable=False)
+    is_active         = Column(Boolean, default=True, nullable=False)
+
+
 class EmailAccount(TimestampMixin, Base):
     """A configured IMAP/SMTP account. Supports multiple accounts per user —
     exactly one row per owner has is_default=True.
