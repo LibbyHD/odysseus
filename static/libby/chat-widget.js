@@ -1830,3 +1830,81 @@
     mount();
   }
 })();
+
+/* ---------- Global Background-Job Progress Bar (OCR + audio transcription) ---------- */
+(function () {
+  'use strict';
+  if (window.__libbyJobBar) return;
+  window.__libbyJobBar = true;
+  var path = location.pathname || '/';
+  if (path === '/login' || path.indexOf('/login') === 0) return;
+
+  var bar = null;
+  var timer = null;
+  var collapsed = false;
+  try { collapsed = localStorage.getItem('libby.jobbar.collapsed') === '1'; } catch (e) {}
+
+  function css() {
+    var s = document.createElement('style');
+    s.textContent =
+      '#libby-jobbar{position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:2147482000;' +
+      'min-width:280px;max-width:min(560px,94vw);background:rgba(20,24,33,.96);color:#f0ece4;' +
+      'border:1px solid #2c3445;border-radius:12px;padding:7px 11px;font:12.5px/1.35 system-ui,sans-serif;' +
+      'box-shadow:0 8px 24px rgba(0,0,0,.45);cursor:pointer}' +
+      '#libby-jobbar .jb-row{margin:3px 0}' +
+      '#libby-jobbar .jb-top{display:flex;justify-content:space-between;gap:10px}' +
+      '#libby-jobbar .jb-track{height:6px;background:#2a3140;border-radius:99px;overflow:hidden;margin-top:3px}' +
+      '#libby-jobbar .jb-fill{height:100%;background:linear-gradient(90deg,#5cc8b0,#e8b25c);width:0;transition:width .6s}' +
+      '#libby-jobbar .jb-sub{color:#9aa4b2;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '#libby-jobbar.jb-min .jb-detail{display:none}';
+    document.head.appendChild(s);
+  }
+
+  function fmtEta(m) {
+    if (m == null) return '';
+    if (m < 90) return ' · ~' + m + ' min left';
+    if (m < 60 * 36) return ' · ~' + Math.round(m / 60) + ' h left';
+    return ' · ~' + Math.round(m / 1440) + ' d left';
+  }
+
+  function render(data) {
+    var jobs = (data && data.jobs || []).filter(function (j) { return j.running; });
+    if (!jobs.length) { if (bar) bar.style.display = 'none'; return; }
+    if (!bar) {
+      css();
+      bar = document.createElement('div');
+      bar.id = 'libby-jobbar';
+      bar.setAttribute('role', 'status');
+      bar.setAttribute('aria-live', 'polite');
+      bar.title = 'Click to collapse/expand';
+      bar.addEventListener('click', function () {
+        collapsed = !collapsed;
+        try { localStorage.setItem('libby.jobbar.collapsed', collapsed ? '1' : '0'); } catch (e) {}
+        bar.classList.toggle('jb-min', collapsed);
+      });
+      document.body.appendChild(bar);
+    }
+    bar.style.display = '';
+    bar.classList.toggle('jb-min', collapsed);
+    bar.innerHTML = jobs.map(function (j) {
+      var pct = Math.min(100, j.percent || 0);
+      return '<div class="jb-row"><div class="jb-top"><strong>' + j.label + '</strong><span>' +
+        (j.done || 0).toLocaleString() + ' / ' + (j.total || 0).toLocaleString() + ' (' + pct + '%)' + fmtEta(j.eta_minutes) +
+        '</span></div><div class="jb-track"><div class="jb-fill" style="width:' + pct + '%"></div></div>' +
+        '<div class="jb-sub jb-detail">' + (j.last_file ? 'Now: ' + String(j.last_file).replace(/[<>&]/g, '') : '') +
+        (j.errors ? ' · ' + j.errors + ' errors' : '') + '</div></div>';
+    }).join('');
+  }
+
+  function poll() {
+    fetch('/api/libbyhd/jobs/progress', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d) render(d); })
+      .catch(function () {})
+      .then(function () { timer = setTimeout(poll, (bar && bar.style.display !== 'none') ? 8000 : 30000); });
+  }
+
+  function start() { poll(); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+  else start();
+})();

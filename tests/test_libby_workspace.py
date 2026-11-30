@@ -194,6 +194,14 @@ def test_connected_mindmap_unites_obsidian_people_rooms_and_drive(ws_client):
     assert len(mm["highlight_ids"]) >= 2
 
 
+def test_background_jobs_progress_endpoint(ws_client):
+    r = ws_client.get("/api/libbyhd/jobs/progress").json()
+    assert r["ok"] is True
+    assert {j["key"] for j in r["jobs"]} == {"ocr", "audio"}
+    for j in r["jobs"]:
+        assert 0.0 <= j["percent"] <= 100.0
+
+
 def test_connectors_health_and_instant_proof_advocate_safe(ws_client):
     # Seed one shareable event and one private do_not_send event
     ws_client.post("/api/libbyhd/events", json={

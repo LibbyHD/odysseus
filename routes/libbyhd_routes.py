@@ -1134,6 +1134,44 @@ def setup_libbyhd_routes() -> APIRouter:
         _caller(request)
         return get_photo_stage_status()
 
+    @router.get("/jobs/progress")
+    def libbyhd_jobs_progress(request: Request):
+        """Live progress for background workers (screenshot OCR + audio transcription)."""
+        _caller(request)
+        from services.libby_media_ingest import get_audio_transcribe_status
+
+        def _job(key: str, label: str, st: dict, done_key: str = "processed", session_key: str = ""):
+            total = int(st.get("total_target") or 0)
+            done = int(st.get(done_key) or 0)
+            running = bool(st.get("running"))
+            eta_min = None
+            try:
+                started = datetime.fromisoformat(st.get("started_at")) if st.get("started_at") else None
+                sess = int(st.get(session_key) or 0) if session_key else done
+                if running and started and sess > 0 and total > done:
+                    elapsed = (datetime.now() - started).total_seconds()
+                    eta_min = int(round(elapsed / sess * (total - done) / 60))
+            except Exception:
+                pass
+            return {
+                "key": key,
+                "label": label,
+                "running": running,
+                "status": st.get("status") or "idle",
+                "done": done,
+                "total": total,
+                "percent": round(100.0 * done / total, 1) if total else 0.0,
+                "last_file": st.get("last_file") or "",
+                "errors": int(st.get("errors") or 0),
+                "eta_minutes": eta_min,
+            }
+
+        jobs = [
+            _job("ocr", "Screenshot OCR", get_photo_stage_status(), session_key="session_processed"),
+            _job("audio", "Audio transcription", get_audio_transcribe_status()),
+        ]
+        return {"ok": True, "any_running": any(j["running"] for j in jobs), "jobs": jobs}
+
     @router.post("/highrise/export-usb")
     async def libbyhd_export_usb_bundle(request: Request):
         _caller(request)
