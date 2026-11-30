@@ -19,16 +19,18 @@
       </span>
     </a>
     <div class="tabs" role="tablist">
-      <button class="tab active" data-tab="queues" role="tab">Queues &amp; Cases</button>
-      <button class="tab" data-tab="care" role="tab">Callum vs. Finnley Care</button>
-      <button class="tab" data-tab="ledger" role="tab">Event &amp; Cost Ledger</button>
-      <button class="tab" data-tab="packets" role="tab">Packet Builder (Rule 6)</button>
-      <button class="tab" data-tab="witnesses" role="tab">Witness Bench &amp; Rules</button>
+      <button class="tab active" data-tab="queues" data-libby-id="cmd-tab-queues" role="tab">Queues &amp; Cases</button>
+      <button class="tab" data-tab="care" data-libby-id="cmd-tab-care" role="tab">Callum vs. Finnley Care</button>
+      <button class="tab" data-tab="ledger" data-libby-id="cmd-tab-ledger" role="tab">Event &amp; Cost Ledger</button>
+      <button class="tab" data-tab="packets" data-libby-id="cmd-tab-packets" role="tab">Packet Builder (Rule 6)</button>
+      <button class="tab" data-tab="witnesses" data-libby-id="cmd-tab-witnesses" role="tab">Witness Bench &amp; Settings</button>
+      <button class="tab" data-tab="feedback" data-libby-id="cmd-tab-feedback" role="tab">🚩 Feedback</button>
     </div>
     <div class="top-right">
-      <a class="nav-pill" href="/home">← Front Door</a>
-      <a class="nav-pill" href="/gallery">Photos &amp; Cloud</a>
-      <a class="nav-pill gold" href="/">Ask Libby</a>
+      <a class="nav-pill" href="/home" data-libby-id="nav-home">← Front Door</a>
+      <a class="nav-pill" href="/library" data-libby-id="nav-library">Library</a>
+      <a class="nav-pill" href="/gallery" data-libby-id="nav-gallery">Photos &amp; Cloud</a>
+      <a class="nav-pill gold" href="/" data-libby-id="nav-full-chat">Ask Libby</a>
     </div>
   </header>
 
@@ -293,6 +295,40 @@
         </div>
         <p class="muted">Whenever you correct a Triage card on the Front Door and save a trigger phrase, Libby remembers it here and applies it automatically to future messy inputs.</p>
         <div id="rules-list" class="table-wrap"><p class="muted">Loading learned rules…</p></div>
+      </div>
+
+      <div class="card" data-libby-id="settings-approved-folders">
+        <div class="card-h">
+          Settings · Approved Folders (Agent File Tools Allow-List)
+          <span class="pill">personal_docs default</span>
+        </div>
+        <p class="muted">Libby's file tools (<code>list_dir</code>, <code>read_file</code>, <code>write_file</code>, <code>move_file</code>) are strictly confined to these folders. Paths using <code>..</code> or symlinks leaving these folders are refused on the backend.</p>
+        <div id="approved-folders-list" class="folders-list"><p class="muted">Loading approved folders…</p></div>
+        <div class="search-bar">
+          <input id="approved-folder-input" data-libby-id="approved-folder-input" type="text" placeholder="Add an existing absolute folder path (e.g. C:\Users\15192\familyos\libby\data\personal_docs)">
+          <button id="approved-folder-add-btn" data-libby-id="approved-folder-add-btn" class="btn btn-gold">Add Folder</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: Flagged Bugs, Changes & Ideas (/libbyhd#feedback) -->
+    <section id="panel-feedback" class="panel" hidden>
+      <div class="card">
+        <div class="card-h">
+          🚩 Flagged Bugs, Changes &amp; Ideas
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <select id="fb-status-filter" data-libby-id="fb-status-filter" class="mini-sel">
+              <option value="open">Open</option>
+              <option value="in progress">In progress</option>
+              <option value="done">Done</option>
+              <option value="won't do">Won't do</option>
+              <option value="all">All flags</option>
+            </select>
+            <a class="nav-pill gold" href="/api/libbyhd/feedback/export.md" target="_blank" data-libby-id="fb-export-md">Export Open Flags (.md) ↗</a>
+          </div>
+        </div>
+        <p class="muted">Use the floating 🚩 Flag button on any page (or press <code>Ctrl+Shift+F</code>) to highlight an element or whole page, capture a screenshot, and save a note for Claude &amp; Gemini.</p>
+        <div id="feedback-list" class="feedback-grid"><p class="muted">Loading flags…</p></div>
       </div>
     </section>
   </main>

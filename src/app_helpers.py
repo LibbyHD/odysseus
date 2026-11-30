@@ -48,6 +48,17 @@ def serve_html_with_nonce(request: Request, file_path: str) -> HTMLResponse:
         raise HTTPException(500, "Internal server error")
     nonce = getattr(request.state, "csp_nonce", "")
     html = html.replace("{{CSP_NONCE}}", nonce)
+    # LibbyHD shared floating chat widget, on-screen pointer, and flag button:
+    # auto-inject once on every app page except login.html.
+    basename = os.path.basename(file_path).lower()
+    if basename != "login.html" and "/static/libby/chat-widget.js" not in html:
+        css_tag = '  <link rel="stylesheet" href="/static/libby/chat-widget.css">\n'
+        nonce_attr = f' nonce="{nonce}"' if nonce else ""
+        js_tag = f'  <script{nonce_attr} src="/static/libby/chat-widget.js" defer></script>\n'
+        if "</head>" in html:
+            html = html.replace("</head>", css_tag + "</head>", 1)
+        if "</body>" in html:
+            html = html.replace("</body>", js_tag + "</body>", 1)
     return HTMLResponse(html)
 
 

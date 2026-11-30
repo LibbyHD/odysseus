@@ -22,10 +22,12 @@
     </a>
 
     <div class="mode-actions">
-      <button class="pill-btn pill-sky" id="open-sky-btn" data-focus>✦ Sky Node Brain</button>
-      <button class="pill-btn pill-calm" id="open-handoff-btn" data-focus>✋ Nonverbal Handoff</button>
-      <a class="pill-btn" href="/libbyhd#witnesses" data-focus>Witness Bench</a>
-      <a class="pill-btn" href="/gallery" data-focus>Photos &amp; Cloud</a>
+      <button class="pill-btn pill-voice" id="handsfree-btn" data-libby-id="home-handsfree" data-focus aria-pressed="false" title="Continuous hands-free voice control">🎙 Hands-Free: Off</button>
+      <button class="pill-btn pill-sky" id="open-sky-btn" data-libby-id="home-sky-brain" data-focus>✦ Sky Node Brain</button>
+      <button class="pill-btn pill-calm" id="open-handoff-btn" data-libby-id="home-handoff" data-focus>✋ Nonverbal Handoff</button>
+      <a class="pill-btn" href="/libbyhd#witnesses" data-libby-id="home-witness-bench" data-focus>Witness Bench</a>
+      <a class="pill-btn" href="/libbyhd#feedback" data-libby-id="home-feedback" data-focus>🚩 Feedback</a>
+      <a class="pill-btn" href="/gallery" data-libby-id="home-gallery" data-focus>Photos &amp; Cloud</a>
     </div>
 
     <div class="clock" aria-live="off">
@@ -50,6 +52,11 @@
           <span id="learned-rules-pill" class="meta-chip">0 learned rules</span>
           <a class="meta-chip link-chip" href="/libbyhd#care" data-focus id="ratio-chip" hidden></a>
         </div>
+      </div>
+
+      <div id="handsfree-banner" class="hf-banner" hidden role="status" aria-live="polite">
+        <span class="hf-pulse" aria-hidden="true"></span>
+        <span id="handsfree-status">Listening hands-free — speak naturally to route, or say “confirm”, “keep raw”, “open Finnley”, “open sky brain”, “open handoff”, “stop listening”.</span>
       </div>
 
       <form id="messy-form" class="messy-form">

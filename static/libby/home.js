@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 let pendingFile = null;
 let cachedNotes = [];
 let cachedRooms = [];
+let cachedTriage = [];
 const health = {};
 
 function esc(s) {
@@ -102,6 +103,201 @@ $('messy-mic')?.addEventListener('click', () => {
   rec.start();
 });
 
+/* ---------- 1b. Continuous Hands-Free Voice Control (Speak -> Route / Confirm / Open) ---------- */
+const handsFree = { active: false, rec: null, speaking: false, restartTimer: null };
+
+function setHfStatus(msg) {
+  const el = $('handsfree-status');
+  if (el) el.textContent = msg;
+}
+
+function speakBack(text) {
+  if (!('speechSynthesis' in window) || !text) return Promise.resolve();
+  return new Promise((resolve) => {
+    handsFree.speaking = true;
+    try { handsFree.rec?.stop(); } catch { /* noop */ }
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-CA';
+    u.rate = 1.02;
+    const done = () => {
+      handsFree.speaking = false;
+      resolve();
+      if (handsFree.active) scheduleHfRestart(250);
+    };
+    u.onend = done;
+    u.onerror = done;
+    window.speechSynthesis.speak(u);
+  });
+}
+
+function scheduleHfRestart(ms = 300) {
+  clearTimeout(handsFree.restartTimer);
+  handsFree.restartTimer = setTimeout(() => {
+    if (handsFree.active && !handsFree.speaking) startHfRecognition();
+  }, ms);
+}
+
+async function handleHandsFreeUtterance(raw) {
+  const text = (raw || '').trim();
+  if (!text) return;
+  const low = text.toLowerCase().replace(/[.,!?]+$/g, '').trim();
+  setHfStatus(`Heard: “${text}”`);
+
+  // Voice commands first
+  if (['stop listening', 'hands free off', 'turn off hands free', 'go quiet'].includes(low)) {
+    stopHandsFree('Hands-free mode off.');
+    return;
+  }
+  if (['confirm', 'confirm it', 'yes confirm', 'confirm latest', 'log it'].includes(low)) {
+    const latest = cachedTriage[0];
+    if (!latest) { await speakBack('There are no pending triage items to confirm.'); return; }
+    try {
+      const res = await postJSON(`/api/libbyhd/triage/${encodeURIComponent(latest.triage_id)}/confirm`, {});
+      toast(`Confirmed ${res.event.event_id}`);
+      await Promise.all([loadTriage(), loadRooms(), loadSummary()]);
+      await speakBack(`Confirmed into ${latest.room_name}.`);
+    } catch (err) {
+      await speakBack(`Could not confirm: ${err.message}`);
+    }
+    return;
+  }
+  if (['keep raw', 'dismiss', 'skip it', 'keep raw only'].includes(low)) {
+    const latest = cachedTriage[0];
+    if (!latest) { await speakBack('Nothing pending in triage.'); return; }
+    try {
+      await postJSON(`/api/libbyhd/triage/${encodeURIComponent(latest.triage_id)}/dismiss`, {});
+      await Promise.all([loadTriage(), loadRooms()]);
+      await speakBack('Kept raw only.');
+    } catch (err) {
+      await speakBack(`Could not dismiss: ${err.message}`);
+    }
+    return;
+  }
+  if (low.includes('sky brain') || low.includes('node brain') || low.includes('constellation')) {
+    $('open-sky-btn')?.click();
+    await speakBack('Opening Sky Node Brain.');
+    return;
+  }
+  if (low.includes('handoff') || low.includes('hand off') || low.includes('nonverbal')) {
+    $('open-handoff-btn')?.click();
+    await speakBack('Opening Nonverbal Handoff.');
+    return;
+  }
+  if (['close', 'close drawer', 'go back', 'close it'].includes(low)) {
+    if ($('sky-overlay')) $('sky-overlay').hidden = true;
+    if ($('handoff-overlay')) $('handoff-overlay').hidden = true;
+    if ($('room-drawer')) $('room-drawer').hidden = true;
+    await speakBack('Closed.');
+    return;
+  }
+  const roomVoiceMap = [
+    ['finnley', 'finnley_care'], ['callum', 'callum_care'], ['formula', 'formula_supply'],
+    ['odsp', 'odsp_mccss'], ['traverse', 'odsp_mccss'], ['matthew', 'matthew_medical'],
+    ['kellsie', 'kellsie_support'], ['rogers', 'rogers_dispute'], ['receipts', 'finance_receipts'],
+  ];
+  if (low.startsWith('open ')) {
+    const hit = roomVoiceMap.find(([k]) => low.includes(k));
+    if (hit) {
+      openRoomDrawer(hit[1]);
+      await speakBack(`Opening ${hit[0]} room.`);
+      return;
+    }
+  }
+
+  // Otherwise: route messy speech directly into Triage!
+  try {
+    const res = await postJSON('/api/libbyhd/intake', { text, channel: 'voice_handsfree' });
+    const item = res.item;
+    toast(`Routed ${item.triage_id} → ${item.room_name}`);
+    await Promise.all([loadTriage(), loadRooms()]);
+    const mins = item.proposed?.duration_minutes ? `, ${item.proposed.duration_minutes} minutes` : '';
+    const money = item.proposed?.money_amount != null ? `, $${item.proposed.money_amount}` : '';
+    const warn = item.uncertainty_notes?.some((u) => u.toLowerCase().includes('callum') && u.toLowerCase().includes('finnley'))
+      ? ' Note: both twins were mentioned, please pick one child.'
+      : '';
+    await speakBack(`Routed to ${item.room_name}${mins}${money}. Say confirm to log it, or keep raw.${warn}`);
+  } catch (err) {
+    toast(err.message);
+    await speakBack('Sorry, I could not route that.');
+  }
+}
+
+function startHfRecognition() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    toast('Hands-free voice requires Chrome or Edge');
+    stopHandsFree();
+    return;
+  }
+  const rec = new SR();
+  rec.lang = 'en-CA';
+  rec.continuous = false;
+  rec.interimResults = true;
+  handsFree.rec = rec;
+  rec.onresult = (ev) => {
+    let interim = '';
+    let finalTxt = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const tr = ev.results[i][0]?.transcript || '';
+      if (ev.results[i].isFinal) finalTxt += tr;
+      else interim += tr;
+    }
+    if (interim) setHfStatus(`Listening: ${interim}…`);
+    if (finalTxt.trim()) handleHandsFreeUtterance(finalTxt.trim());
+  };
+  rec.onerror = (ev) => {
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+      toast('Microphone permission blocked');
+      stopHandsFree();
+    } else if (handsFree.active && !handsFree.speaking) {
+      scheduleHfRestart(600);
+    }
+  };
+  rec.onend = () => {
+    if (handsFree.active && !handsFree.speaking) scheduleHfRestart(350);
+  };
+  try { rec.start(); } catch { scheduleHfRestart(500); }
+}
+
+function startHandsFree() {
+  handsFree.active = true;
+  const btn = $('handsfree-btn');
+  if (btn) {
+    btn.classList.add('active');
+    btn.setAttribute('aria-pressed', 'true');
+    btn.textContent = '🎙 Hands-Free: ON';
+  }
+  if ($('handsfree-banner')) $('handsfree-banner').hidden = false;
+  setHfStatus('Listening hands-free — speak naturally to route, or say “confirm”, “keep raw”, “open Finnley”, “open sky brain”, “stop listening”.');
+  speakBack('Hands-free mode on. Go ahead whenever you are ready.');
+}
+
+function stopHandsFree(announce) {
+  handsFree.active = false;
+  clearTimeout(handsFree.restartTimer);
+  try { handsFree.rec?.stop(); } catch { /* noop */ }
+  handsFree.rec = null;
+  const btn = $('handsfree-btn');
+  if (btn) {
+    btn.classList.remove('active');
+    btn.setAttribute('aria-pressed', 'false');
+    btn.textContent = '🎙 Hands-Free: Off';
+  }
+  if ($('handsfree-banner')) $('handsfree-banner').hidden = true;
+  if (announce && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(announce);
+    u.lang = 'en-CA';
+    window.speechSynthesis.speak(u);
+  }
+}
+
+$('handsfree-btn')?.addEventListener('click', () => {
+  if (handsFree.active) stopHandsFree('Hands-free mode off.');
+  else startHandsFree();
+});
+
 $('ask-chat-btn')?.addEventListener('click', () => {
   const q = $('messy-input').value.trim();
   location.href = q ? `/?ask=${encodeURIComponent(q)}` : '/';
@@ -155,6 +351,7 @@ async function loadTriage() {
       $('learned-rules-pill').textContent = `${rules.length} learned rule${rules.length === 1 ? '' : 's'}`;
     }
     const items = tRes.items || [];
+    cachedTriage = items;
     if (countEl) countEl.textContent = String(items.length);
     if (!items.length) { sec.hidden = true; return; }
     sec.hidden = false;

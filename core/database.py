@@ -597,6 +597,24 @@ class LibbyCorrectionRule(TimestampMixin, Base):
     is_active         = Column(Boolean, default=True, nullable=False)
 
 
+class LibbyFeedback(TimestampMixin, Base):
+    """User-flagged bugs, changes, and ideas captured from any Libby page."""
+    __tablename__ = "libby_feedback"
+
+    id              = Column(String, primary_key=True, index=True)
+    owner           = Column(String, nullable=True, index=True)
+    page_route      = Column(String(255), nullable=False, default="/")
+    selector        = Column(String(500), nullable=True, default="")
+    libby_id        = Column(String(128), nullable=True, default="")
+    element_text    = Column(String(500), nullable=True, default="")
+    screenshot_path = Column(String(255), nullable=True, default="")
+    viewport        = Column(String(64), nullable=True, default="")
+    note            = Column(Text, nullable=False)
+    kind            = Column(String(24), nullable=False, default="Bug")     # Bug | Change | Idea
+    status          = Column(String(24), nullable=False, default="Open", index=True)  # Open | In progress | Done | Won't do
+    resolved_by     = Column(Text, nullable=True, default="")
+
+
 class EmailAccount(TimestampMixin, Base):
     """A configured IMAP/SMTP account. Supports multiple accounts per user —
     exactly one row per owner has is_default=True.

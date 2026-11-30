@@ -6,9 +6,11 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import FileResponse, PlainTextResponse
 
 from core.database import (
     GalleryImage,
@@ -17,8 +19,23 @@ from core.database import (
     LibbyCorrectionRule,
     LibbyCostRecord,
     LibbyEvent,
+    LibbyFeedback,
     LibbyTriageItem,
     SessionLocal,
+)
+from services.libby_agent_control import (
+    agent_list_dir,
+    agent_move_file,
+    agent_read_file,
+    agent_write_file,
+    create_feedback_item,
+    export_feedback_markdown,
+    get_approved_folders,
+    get_feedback_dir,
+    list_feedback_items,
+    log_agent_action,
+    save_approved_folders,
+    update_feedback_item,
 )
 from services.libby_router import (
     OFFICE_ROOMS,
@@ -711,6 +728,182 @@ def setup_libbyhd_routes() -> APIRouter:
         db = SessionLocal()
         try:
             return build_nonverbal_handoff(db, user, mode=mode)
+        finally:
+            db.close()
+
+    # ------------------------------------------------------------------
+    # Part 2: On-Screen Agent Audit Log & Approved-Folders File Tools
+    # ------------------------------------------------------------------
+
+    @router.post("/agent-actions/log")
+    async def libbyhd_log_agent_action(request: Request):
+        user = _caller(request)
+        data = await request.json()
+        db = SessionLocal()
+        try:
+            return log_agent_action(
+                db,
+                user,
+                page=str(data.get("page") or "/"),
+                action=str(data.get("action") or "action"),
+                target=str(data.get("target") or ""),
+                result=str(data.get("result") or "ok"),
+                actor=str(data.get("actor") or "LibbyAgent"),
+            )
+        finally:
+            db.close()
+
+    @router.get("/approved-folders")
+    async def libbyhd_get_approved_folders(request: Request):
+        _caller(request)
+        return {"ok": True, "folders": get_approved_folders()}
+
+    @router.put("/approved-folders")
+    async def libbyhd_put_approved_folders(request: Request):
+        user = _caller(request)
+        data = await request.json()
+        folders = data.get("folders")
+        if not isinstance(folders, list):
+            raise HTTPException(400, "Expected 'folders' list.")
+        db = SessionLocal()
+        try:
+            saved = save_approved_folders(folders)
+            log_agent_action(db, user, page="/libbyhd", action="update_approved_folders", target=f"{len(saved)} folders", result="saved", actor=user or "Matthew")
+            return {"ok": True, "folders": saved}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            db.close()
+
+    @router.post("/files/list")
+    async def libbyhd_files_list(request: Request):
+        user = _caller(request)
+        data = await request.json()
+        db = SessionLocal()
+        try:
+            return agent_list_dir(db, user, str(data.get("path") or ""))
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc))
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            db.close()
+
+    @router.post("/files/read")
+    async def libbyhd_files_read(request: Request):
+        user = _caller(request)
+        data = await request.json()
+        db = SessionLocal()
+        try:
+            return agent_read_file(db, user, str(data.get("path") or ""))
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc))
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            db.close()
+
+    @router.post("/files/write")
+    async def libbyhd_files_write(request: Request):
+        user = _caller(request)
+        data = await request.json()
+        db = SessionLocal()
+        try:
+            return agent_write_file(db, user, str(data.get("path") or ""), str(data.get("content") or ""))
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            db.close()
+
+    @router.post("/files/move")
+    async def libbyhd_files_move(request: Request):
+        user = _caller(request)
+        data = await request.json()
+        db = SessionLocal()
+        try:
+            return agent_move_file(db, user, str(data.get("src") or ""), str(data.get("dst") or ""))
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc))
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            db.close()
+
+    # ------------------------------------------------------------------
+    # Part 3: Flag Button & Feedback Storage + Markdown Export
+    # ------------------------------------------------------------------
+
+    @router.get("/feedback/export.md")
+    async def libbyhd_export_feedback_md(request: Request):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            md = export_feedback_markdown(db, user)
+            return PlainTextResponse(md, media_type="text/markdown; charset=utf-8")
+        finally:
+            db.close()
+
+    @router.get("/feedback/screenshot/{feedback_id}")
+    async def libbyhd_feedback_screenshot(request: Request, feedback_id: str):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            fb = _owner_q(db.query(LibbyFeedback).filter(LibbyFeedback.id == feedback_id), LibbyFeedback, user).first()
+            if not fb or not fb.screenshot_path:
+                raise HTTPException(404, "Screenshot not found")
+            img_path = (get_feedback_dir() / Path(fb.screenshot_path).name).resolve()
+            if not img_path.exists() or get_feedback_dir().resolve() not in img_path.parents:
+                raise HTTPException(404, "Screenshot file missing")
+            return FileResponse(str(img_path))
+        finally:
+            db.close()
+
+    @router.get("/feedback")
+    async def libbyhd_list_feedback(
+        request: Request,
+        status: str = Query("open"),
+        limit: int = Query(200, ge=1, le=500),
+    ):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            return {"ok": True, "items": list_feedback_items(db, user, status=status, limit=limit)}
+        finally:
+            db.close()
+
+    @router.post("/feedback")
+    async def libbyhd_create_feedback(request: Request):
+        user = _caller(request)
+        payload = await request.json()
+        db = SessionLocal()
+        try:
+            item = create_feedback_item(db, user, payload)
+            return {"ok": True, "item": item}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            db.close()
+
+    @router.patch("/feedback/{feedback_id}")
+    async def libbyhd_patch_feedback(request: Request, feedback_id: str):
+        user = _caller(request)
+        payload = await request.json()
+        db = SessionLocal()
+        try:
+            item = update_feedback_item(db, user, feedback_id, payload)
+            return {"ok": True, "item": item}
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
         finally:
             db.close()
 

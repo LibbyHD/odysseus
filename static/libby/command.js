@@ -32,7 +32,8 @@ function showTab(name) {
   document.querySelectorAll('.panel').forEach((p) => { p.hidden = p.id !== `panel-${name}`; });
   if (name === 'care') loadCareTab();
   if (name === 'ledger') loadLedger();
-  if (name === 'witnesses') loadWitnessesTab();
+  if (name === 'witnesses') { loadWitnessesTab(); loadApprovedFolders(); }
+  if (name === 'feedback') loadFeedbackTab();
 }
 document.querySelectorAll('.tab').forEach((t) => {
   t.addEventListener('click', () => {
@@ -454,9 +455,124 @@ async function loadWitnessesTab() {
   }
 }
 
+/* ---------- Settings: Approved Folders ---------- */
+let cachedApprovedFolders = [];
+async function loadApprovedFolders() {
+  const box = $('approved-folders-list');
+  if (!box) return;
+  try {
+    const res = await api('/api/libbyhd/approved-folders');
+    cachedApprovedFolders = res.folders || [];
+    box.innerHTML = cachedApprovedFolders.length
+      ? cachedApprovedFolders.map((f, idx) => `
+          <div class="folder-row">
+            <code>${esc(f)}</code>
+            <button class="btn btn-danger rm-folder-btn" data-idx="${idx}">Remove</button>
+          </div>`).join('')
+      : '<p class="muted">No approved folders configured.</p>';
+
+    box.querySelectorAll('.rm-folder-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const next = cachedApprovedFolders.filter((_, i) => i !== Number(btn.dataset.idx));
+        try {
+          await api('/api/libbyhd/approved-folders', { method: 'PUT', body: JSON.stringify({ folders: next }) });
+          toast('Approved folders updated');
+          loadApprovedFolders();
+        } catch (err) { toast(err.message); }
+      });
+    });
+  } catch (err) {
+    box.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+  }
+}
+
+$('approved-folder-add-btn')?.addEventListener('click', async () => {
+  const inp = $('approved-folder-input');
+  const val = (inp?.value || '').trim();
+  if (!val) return;
+  try {
+    await api('/api/libbyhd/approved-folders', {
+      method: 'PUT',
+      body: JSON.stringify({ folders: [...cachedApprovedFolders, val] }),
+    });
+    inp.value = '';
+    toast('Approved folder added');
+    loadApprovedFolders();
+  } catch (err) { toast(err.message); }
+});
+
+/* ---------- Tab 6: Feedback Flags (/libbyhd#feedback) ---------- */
+function buildFlagOpenUrl(item) {
+  const raw = item.page_route || '/home';
+  const [pathPart, hashPart] = raw.split('#');
+  const sep = pathPart.includes('?') ? '&' : '?';
+  return `${pathPart}${sep}libby_flag=${encodeURIComponent(item.id)}${hashPart ? `#${hashPart}` : ''}`;
+}
+
+async function loadFeedbackTab() {
+  const box = $('feedback-list');
+  if (!box) return;
+  const status = $('fb-status-filter')?.value || 'open';
+  try {
+    const res = await api(`/api/libbyhd/feedback?status=${encodeURIComponent(status)}`);
+    const items = res.items || [];
+    if (!items.length) {
+      box.innerHTML = '<p class="muted">No flags match this status. Press the floating 🚩 Flag button (or Ctrl+Shift+F) on any page to create one.</p>';
+      return;
+    }
+    box.innerHTML = items.map((it) => {
+      const kCls = (it.kind || '').toLowerCase();
+      const openUrl = buildFlagOpenUrl(it);
+      return `<div class="fb-card" data-fb-id="${esc(it.id)}">
+        <div class="fb-head">
+          <span class="ev-id">${esc(it.id)}</span>
+          <span class="fb-kind ${esc(kCls)}">${esc(it.kind)}</span>
+          <span class="tag">${esc(it.status)}</span>
+          <a class="nav-pill" style="margin-left:auto;padding:4px 9px;font-size:.78em;" href="${esc(openUrl)}">Open on Page ↗</a>
+        </div>
+        ${it.screenshot_url ? `<a href="${esc(it.screenshot_url)}" target="_blank"><img class="fb-thumb" src="${esc(it.screenshot_url)}" alt="Screenshot for ${esc(it.id)}" loading="lazy"></a>` : ''}
+        <div class="fb-note">${esc(it.note)}</div>
+        <div class="fb-meta">
+          route: ${esc(it.page_route)} · viewport: ${esc(it.viewport || '—')}<br>
+          ${it.libby_id ? `data-libby-id: ${esc(it.libby_id)} · ` : ''}${it.selector ? `selector: ${esc(it.selector)}` : 'Whole page'}
+          ${it.element_text ? `<br>element: ${esc(it.element_text)}` : ''}
+        </div>
+        <div class="fb-controls">
+          <select class="fb-status-sel">
+            ${['Open', 'In progress', 'Done', "Won't do"].map((s) => `<option value="${esc(s)}" ${it.status === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+          </select>
+          <input type="text" class="fb-resolved-in" placeholder="resolved_by note (e.g. Claude / commit)" value="${esc(it.resolved_by || '')}">
+          <button class="btn fb-save-btn">Save</button>
+        </div>
+      </div>`;
+    }).join('');
+
+    box.querySelectorAll('.fb-save-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const card = btn.closest('.fb-card');
+        const id = card?.dataset.fbId;
+        const nextStatus = card?.querySelector('.fb-status-sel')?.value;
+        const resolvedBy = card?.querySelector('.fb-resolved-in')?.value || '';
+        try {
+          await api(`/api/libbyhd/feedback/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: nextStatus, resolved_by: resolvedBy }),
+          });
+          toast(`Updated ${id} → ${nextStatus}`);
+          loadFeedbackTab();
+        } catch (err) { toast(err.message); }
+      });
+    });
+  } catch (err) {
+    box.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+  }
+}
+
+$('fb-status-filter')?.addEventListener('change', loadFeedbackTab);
+
 /* ---------- Init ---------- */
 const hash = (location.hash || '').replace('#', '');
-if (['queues', 'care', 'ledger', 'packets', 'witnesses'].includes(hash)) showTab(hash);
+if (['queues', 'care', 'ledger', 'packets', 'witnesses', 'feedback'].includes(hash)) showTab(hash);
 const urlSearch = new URLSearchParams(location.search).get('search');
 if (urlSearch) {
   $('kg-search').value = urlSearch;

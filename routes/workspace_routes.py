@@ -1,107 +1,162 @@
-"""Workspace API - browse server directories to pick a tool workspace folder."""
-import os
-from fastapi import APIRouter, Request, HTTPException, Query
+"""API routes for the Unified Libby Workspace (Obsidian Vault + Google Drive + Agentic Chat Controller)."""
 
-from src.auth_helpers import get_current_user
-from src.tool_security import owner_is_admin_or_single_user
+from __future__ import annotations
 
-# Cap entries returned per directory (mirrors filesystem_tools._CODENAV_MAX_HITS).
-# A huge directory shouldn't dump thousands of rows into the picker; the user can
-# type/paste a path to jump straight in instead.
-_MAX_BROWSE_DIRS = 500
+import logging
+import mimetypes
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import FileResponse
+
+from core.database import SessionLocal
+from src.auth_helpers import _auth_disabled, require_user
+from services.libby_workspace import (
+    _safe_resolve,
+    append_vault_note,
+    build_obsidian_graph,
+    get_drive_root,
+    list_drive_cloud,
+    list_drive_local,
+    list_vault_tree,
+    preview_drive_local,
+    read_vault_note,
+    run_workspace_chat,
+    save_vault_note,
+    search_vault,
+)
+
+logger = logging.getLogger(__name__)
 
 
-def setup_workspace_routes():
-    router = APIRouter(prefix="/api/workspace", tags=["workspace"])
+def _caller(request: Request) -> Optional[str]:
+    if _auth_disabled():
+        return None
+    user = require_user(request)
+    return user if user else None
 
-    @router.get("/browse")
-    def browse(request: Request, path: str = Query(default="")):
-        """List subdirectories of `path` (default: home) so the UI can navigate
-        the server filesystem and pick a workspace folder. Directories only.
 
-        ADMIN-ONLY: this enumerates the server filesystem, so it is gated the
-        same way the file/shell tools are (read_file/write_file/bash are in
-        NON_ADMIN_BLOCKED_TOOLS). A non-admin who can't use those tools must not
-        be able to map the host's directory tree either.
-        """
-        owner = get_current_user(request)
-        if not owner_is_admin_or_single_user(owner):
-            raise HTTPException(status_code=403, detail="Workspace browsing is admin-only")
+def setup_workspace_routes() -> APIRouter:
+    router = APIRouter(prefix="/api/workspace", tags=["libby-workspace"])
 
-        # Resolve symlinks so the reported path is canonical and the UI navigates
-        # real directories (defends against symlink games in displayed paths).
-        target = os.path.realpath(os.path.expanduser(path.strip() or "~"))
-        if not os.path.isdir(target):
-            target = os.path.realpath(os.path.expanduser("~"))
+    # ---------------- Obsidian Vault ----------------
 
-        dirs = []
+    @router.get("/vault/tree")
+    async def api_vault_tree(request: Request):
+        _caller(request)
+        return list_vault_tree()
+
+    @router.get("/vault/note")
+    async def api_vault_read(request: Request, path: str = Query(...)):
+        _caller(request)
         try:
-            with os.scandir(target) as it:
-                for entry in it:
-                    try:
-                        # Don't follow symlinks when classifying - a symlinked
-                        # dir is skipped rather than letting the browser wander
-                        # off via a link. Hidden entries are omitted.
-                        if entry.is_dir(follow_symlinks=False) and not entry.name.startswith("."):
-                            # Build the child path server-side with os.path.join
-                            # so it's correct on Windows (backslashes) and Linux.
-                            dirs.append({"name": entry.name, "path": os.path.join(target, entry.name)})
-                    except OSError:
-                        continue
-        except (PermissionError, OSError):
-            dirs = []
+            return read_vault_note(path)
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
 
-        dirs_sorted = sorted(dirs, key=lambda d: d["name"].lower())
-        truncated = len(dirs_sorted) > _MAX_BROWSE_DIRS
-        parent = os.path.dirname(target)
-        from src.tool_execution import vet_workspace
-        return {
-            "path": target,
-            "parent": parent if parent and parent != target else None,
-            "dirs": dirs_sorted[:_MAX_BROWSE_DIRS],
-            "truncated": truncated,
-            # Whether this directory may be bound as a workspace (filesystem
-            # roots and sensitive dirs may be browsed through but not chosen).
-            "selectable": vet_workspace(target) is not None,
-        }
+    @router.put("/vault/note")
+    async def api_vault_save(request: Request):
+        _caller(request)
+        data = await request.json()
+        path = str(data.get("path") or "").strip()
+        content = str(data.get("content") or "")
+        create_only = bool(data.get("create_only", False))
+        try:
+            return save_vault_note(path, content, create_only=create_only)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
 
-    @router.get("/vet")
-    def vet(request: Request, path: str = Query(default="")):
-        """Validate a workspace path without binding it.
+    @router.post("/vault/append")
+    async def api_vault_append(request: Request):
+        _caller(request)
+        data = await request.json()
+        path = str(data.get("path") or "").strip()
+        text = str(data.get("text") or "").strip()
+        heading = (data.get("heading") or "").strip() or None
+        if not path or not text:
+            raise HTTPException(400, "Both path and text are required.")
+        try:
+            return append_vault_note(path, text, heading=heading)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
 
-        The UI calls this before persisting a manually typed path (/workspace
-        set) so a typo, file path, deleted folder, sensitive dir, or filesystem
-        root is rejected up front with the canonical path returned on success,
-        instead of being stored client-side and silently dropped at chat time.
-        Admin-gated like /browse: it confirms path existence on the host.
-        """
-        owner = get_current_user(request)
-        if not owner_is_admin_or_single_user(owner):
-            raise HTTPException(status_code=403, detail="Workspace selection is admin-only")
-        from src.tool_execution import vet_workspace
-        resolved = vet_workspace(path)
-        return {"ok": resolved is not None, "path": resolved}
+    @router.get("/vault/search")
+    async def api_vault_search(request: Request, q: str = Query(""), limit: int = Query(25, ge=1, le=100)):
+        _caller(request)
+        return {"ok": True, "query": q, "results": search_vault(q, limit=limit)}
 
-    @router.get("/default")
-    def default_workspace(request: Request):
-        """Return the explicitly configured backend workspace, if usable.
+    @router.get("/vault/graph")
+    async def api_vault_graph(request: Request, focus: Optional[str] = Query(None)):
+        _caller(request)
+        return build_obsidian_graph(focus=focus)
 
-        WebUI has no local launch directory: it runs against this backend's
-        filesystem. An explicit default gives it the same zero-setup behavior
-        as TUI while keeping workspace access opt-in and server-vetted.
-        """
-        owner = get_current_user(request)
-        if not owner_is_admin_or_single_user(owner):
-            raise HTTPException(status_code=403, detail="Workspace default is admin-only")
+    # ---------------- Google Drive (Synced MyDrive_docs + Live OAuth) ----------------
 
-        configured = os.environ.get("ODYSSEUS_WORKSPACE_DEFAULT", "").strip()
-        if not configured:
-            return {"ok": False, "path": None}
+    @router.get("/drive/list")
+    async def api_drive_list(
+        request: Request,
+        root: str = Query("local"),
+        path: str = Query(""),
+        q: str = Query(""),
+        limit: int = Query(120, ge=1, le=300),
+    ):
+        user = _caller(request)
+        if root == "cloud":
+            db = SessionLocal()
+            try:
+                return list_drive_cloud(db, user, query=q, limit=min(limit, 50))
+            finally:
+                db.close()
+        try:
+            return list_drive_local(rel_path=path, query=q, limit=limit)
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
 
-        from src.tool_execution import vet_workspace
-        from src.workspace_paths import backend_workspace_path
+    @router.get("/drive/preview")
+    async def api_drive_preview(request: Request, path: str = Query(...)):
+        _caller(request)
+        try:
+            return preview_drive_local(path)
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
 
-        resolved = vet_workspace(backend_workspace_path(configured))
-        return {"ok": resolved is not None, "path": resolved}
+    @router.get("/drive/raw")
+    async def api_drive_raw(request: Request, path: str = Query(...)):
+        _caller(request)
+        drive_root = get_drive_root()
+        if not drive_root:
+            raise HTTPException(404, "MyDrive_docs root not found")
+        try:
+            target = _safe_resolve(drive_root, path)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        if not target.exists() or not target.is_file():
+            raise HTTPException(404, "File not found")
+        mime, _ = mimetypes.guess_type(target.name)
+        return FileResponse(str(target), media_type=mime or "application/octet-stream", filename=target.name)
+
+    # ---------------- Agentic Workspace Chat Controller ----------------
+
+    @router.post("/chat")
+    async def api_workspace_chat(request: Request):
+        user = _caller(request)
+        data = await request.json()
+        message = str(data.get("message") or "").strip()
+        active_context = data.get("active_context") or {}
+        if not message:
+            raise HTTPException(400, "Message is required.")
+        db = SessionLocal()
+        try:
+            return run_workspace_chat(db, user, message, active_context=active_context)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            db.close()
 
     return router

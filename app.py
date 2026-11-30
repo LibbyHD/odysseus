@@ -897,6 +897,8 @@ app.include_router(setup_gallery_media_routes())
 # LibbyHD canonical evidence, care-ratio, and Knowledge Graph API
 from routes.libbyhd_routes import setup_libbyhd_routes
 app.include_router(setup_libbyhd_routes())
+from routes.workspace_routes import setup_workspace_routes
+app.include_router(setup_workspace_routes())
 
 # Gallery (image library)
 from routes.gallery.gallery_routes import setup_gallery_routes
@@ -1039,6 +1041,14 @@ async def serve_index(request: Request):
 # LibbyHD edition: the LifeOS home board (static/libby/home.html).
 @app.get("/home")
 async def serve_libby_home(request: Request):
+    return serve_html_with_nonce(request, abs_join(BASE_DIR, "static/libby/workspace.html"))
+
+@app.get("/workspace")
+async def serve_libby_workspace(request: Request):
+    return serve_html_with_nonce(request, abs_join(BASE_DIR, "static/libby/workspace.html"))
+
+@app.get("/commons")
+async def serve_libby_commons(request: Request):
     return serve_html_with_nonce(request, abs_join(BASE_DIR, "static/libby/home.html"))
 
 @app.get("/libbyhd")
