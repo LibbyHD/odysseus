@@ -191,3 +191,19 @@ def test_feedback_flag_create_screenshot_export_and_status_update(feedback_env):
     # Open export now shows no open flags
     md_after = client.get("/api/libbyhd/feedback/export.md").text
     assert "No open flags right now" in md_after
+
+
+def test_personal_docs_skips_damaged_files_instead_of_crashing(tmp_path):
+    from src.personal_docs import load_personal_index
+
+    (tmp_path / "good.md").write_text("# Valid Note\nFinnley care log preserved.", encoding="utf-8")
+    (tmp_path / "broken.pdf").write_bytes(b"%PDF-1.4\x00CORRUPT_TRUNCATED_BYTES")
+    (tmp_path / "broken.docx").write_bytes(b"PK\x03\x04NOT_A_REAL_DOCX_ZIP")
+    (tmp_path / "broken.doc").write_bytes(b"\xd0\xcf\x11\xe0BROKEN_LEGACY_DOC")
+
+    indexed = load_personal_index(str(tmp_path))
+    names = {f["name"] for f in indexed}
+    assert "good.md" in names
+    good_entry = next(f for f in indexed if f["name"] == "good.md")
+    assert any("Finnley care log" in ch for ch in good_entry["chunks"])
+

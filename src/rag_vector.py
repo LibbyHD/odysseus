@@ -520,8 +520,11 @@ class VectorRAG:
                         if ext == '.pdf':
                             from src.personal_docs import extract_pdf_text
                             content = extract_pdf_text(fpath)
+                        elif ext == '.doc' or ext in {'.docx', '.pptx', '.xlsx', '.xls', '.epub'}:
+                            from src.personal_docs import extract_office_text
+                            content = extract_office_text(fpath)
                         else:
-                            with open(fpath, 'r', encoding='utf-8') as f:
+                            with open(fpath, 'r', encoding='utf-8', errors='replace') as f:
                                 content = f.read()
 
                         if not content or not content.strip():

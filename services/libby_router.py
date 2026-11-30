@@ -844,6 +844,32 @@ def build_constellation_graph(db, owner: Optional[str]) -> Dict[str, Any]:
         for r_id in w["rooms"][:3]:
             edges.append({"from": wid, "to": f"room_{r_id}"})
 
+    # Auto-discovered real notes & wikilinks from FAMILYOS_KNOWLEDGE_GRAPH (zero manual entry)
+    try:
+        from services.libby_workspace import build_obsidian_graph
+        og = build_obsidian_graph()
+        if og.get("available") and og.get("nodes"):
+            top_notes = [n for n in og["nodes"] if n.get("degree", 0) > 0][:18]
+            note_ids = set()
+            for nd in top_notes:
+                nid = f"note_{nd['id']}"
+                note_ids.add(nd["id"])
+                nodes.append({
+                    "id": nid,
+                    "vault_path": nd["id"],
+                    "label": nd["label"][:28],
+                    "group": "vault_note",
+                    "color": nd.get("color", "#7fb2e6"),
+                    "size": 12 + min(8, nd.get("degree", 0) // 4),
+                    "subtitle": f"{nd['folder']} · {nd['degree']} links",
+                })
+                edges.append({"from": "sys_graph", "to": nid})
+            for e in og.get("edges", []):
+                if e["from"] in note_ids and e["to"] in note_ids:
+                    edges.append({"from": f"note_{e['from']}", "to": f"note_{e['to']}"})
+    except Exception:
+        pass
+
     return {"ok": True, "nodes": nodes, "edges": edges}
 
 

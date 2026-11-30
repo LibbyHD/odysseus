@@ -57,11 +57,13 @@ def _extract_docx_native(path: str) -> str | None:
     try:
         with zipfile.ZipFile(path) as z:
             xml_bytes = z.read("word/document.xml")
-    except (zipfile.BadZipFile, KeyError, OSError):
+    except Exception as exc:
+        logger.warning("Skipping damaged/unreadable .docx %s: %s", path, exc)
         return None
     try:
         root = ET.fromstring(xml_bytes)
-    except ET.ParseError:
+    except Exception as exc:
+        logger.warning("Skipping .docx with invalid XML %s: %s", path, exc)
         return None
     paragraphs: list[str] = []
     for para in root.iter(f"{ns}p"):

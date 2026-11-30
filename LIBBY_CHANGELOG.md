@@ -1,0 +1,37 @@
+# LibbyHD Backend & Frontend Changelog
+
+All notable changes made to the LibbyHD edition of Odysseus (`C:\Users\15192\familyos\libby`), branch `libbyhd/gallery-google`.
+
+## 2026-11-30
+
+### Damaged-File Crash Protection & Auto-Populated Node Graph
+- **Skip damaged files during indexing instead of crashing:**
+  - `src/personal_docs.py`: wrapped `extract_office_text()` and per-file indexing inside `load_personal_index()` in `try/except`, logging a warning and continuing cleanly when a corrupt `.pdf`, `.docx`, `.doc`, or unreadable file is encountered.
+  - `src/markitdown_runtime.py`: hardened `_extract_docx_native()` to catch all ZIP/zlib/XML errors cleanly.
+  - `src/rag_vector.py`: updated `index_personal_documents()` to extract `.doc`/`.docx`/Office files via `extract_office_text()` instead of opening binary Office files as UTF-8 text, and added `errors="replace"` on plain-text reads.
+- **Auto-populated Node Graph (zero manual entry):**
+  - `services/libby_router.py`: `build_constellation_graph()` now automatically merges top connected notes and `[[wikilink]]` edges from `FAMILYOS_KNOWLEDGE_GRAPH` (`1,052` notes / `471` edges live).
+  - `services/libby_workspace.py`: full interactive Obsidian `[[wikilink]]` graph at `/api/workspace/vault/graph` and `/home` (`✦ Graph` tab).
+
+### Floating Chat Widget, On-Screen Agent Control & Flag System (`5d9c11aa`)
+- **Part 1 — Floating Libby Chat Widget (`static/libby/chat-widget.css`, `static/libby/chat-widget.js`, `src/app_helpers.py`):**
+  - Auto-injected with CSP nonce on every Libby page (except `/login`), hidden on full `/` chat page unless a tool overlay (Library, Gallery, Notes, etc.) is open.
+  - 56 px draggable icon snapping to nearest left/right edge; 380 × 560 draggable/resizable desktop window (`min 320 × 400`); 85% full-width bottom sheet on phones (`< 640px`).
+  - Reuses existing Odysseus `/api/chat_stream`, `/api/history/{sid}`, `/api/sessions`, `/api/session`, `/api/upload`, `/api/chat/stop/{sid}`, and `currentSessionId` across pages.
+  - Keyboard shortcuts `Ctrl+/` (open & focus), `Esc` (collapse), unread reply badge, safe `try/catch` `localStorage` persistence.
+- **Part 2 — Watchable On-Screen Agent Control & Approved Folders (`services/libby_agent_control.py`, `routes/libbyhd_routes.py`, `static/js/presets.js`):**
+  - `window.LibbyPageAgent` (`navigate`, `scroll`, `click`, `fill`, `select`, `read_page`) with animated Libby pointer, 600 ms highlight ring, caption pill, `Fast` toggle, `Stop` button, inline Confirm/Cancel cards for risky steps, and secret/password field handoff (*"Your turn: enter it here"*).
+  - Every action logged to `libby_audit_logs` via `POST /api/libbyhd/agent-actions/log`.
+  - Approved Folders allow-list (`data/personal_docs` default) with strict `os.path.realpath` enforcement refusing `..`, symlinks, and external paths for `/api/libbyhd/files/{list,read,write,move}` + UI in `/libbyhd#witnesses`.
+- **Part 3 — Flag Button & Feedback Queue (`core/database.py`, `routes/libbyhd_routes.py`, `static/libby/command.*`):**
+  - New `libby_feedback` table, `POST/GET /api/libbyhd/feedback`, `PATCH /api/libbyhd/feedback/{id}`, `GET /api/libbyhd/feedback/screenshot/{id}`, and `GET /api/libbyhd/feedback/export.md`.
+  - Stacked 🚩 Flag button (`Ctrl+Shift+F`) with element picker + Whole page option + `html2canvas@1.4.1` screenshots saved under `data/feedback/`.
+  - `/libbyhd#feedback` tab with thumbnails, status/resolved_by editing, and `?libby_flag=<id>` highlight marker on return.
+
+### Unified Obsidian + Google Drive + Chat Workspace (`5d9c11aa`)
+- Added `services/libby_workspace.py`, `routes/workspace_routes.py`, and `static/libby/workspace.{html,css,js}` merging editable Obsidian `FAMILYOS_KNOWLEDGE_GRAPH` notes (`[[wikilinks]]` + backlinks + live graph), read-only `MyDrive_docs` + Live Drive browser/preview (PDF, DOCX, images, audio), and persistent chat + hands-free voice controller.
+
+## 2026-11-29
+- Rebuilt LibbyHD North Star Front Door (`/commons`), Intent Router, Triage Queue, Self-Learning Correction Rules, Office Rooms Call-Forward Dossiers, Witness Bench, and Nonverbal Handoff Mode (`e7a4255b`).
+- Built LibbyHD Command Center (`/libbyhd`), SOUL.md Event + paired Cost/Burden ledgers, strict Callum vs. Finnley separation & care ratio math, and Rule 6 5-point gated Packet Builder (`16ac37ce`).
+- Added Google Photos Picker, Google Drive Bridge, Takeout importer, Immich connector, RapidOCR/hybrid search, and public/password-protected Gallery share links (`d9ccb977`).

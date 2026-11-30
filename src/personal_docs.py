@@ -34,12 +34,16 @@ def extract_office_text(file_path: str) -> str:
     Returns "" when markitdown is missing or extraction fails, mirroring
     extract_pdf_text — the indexer then simply skips the file's content.
     """
-    if file_path.lower().endswith(".doc"):
-        from src.document_processor import _process_legacy_word_document
-        return _process_legacy_word_document(file_path, os.path.basename(file_path))
+    try:
+        if file_path.lower().endswith(".doc"):
+            from src.document_processor import _process_legacy_word_document
+            return _process_legacy_word_document(file_path, os.path.basename(file_path)) or ""
 
-    from src.markitdown_runtime import convert_to_markdown
-    return convert_to_markdown(file_path) or ""
+        from src.markitdown_runtime import convert_to_markdown
+        return convert_to_markdown(file_path) or ""
+    except Exception as e:
+        logger.warning(f"Skipping damaged/unreadable office file {file_path}: {e}")
+        return ""
 
 
 @dataclass
@@ -121,17 +125,21 @@ def load_personal_index(
                 continue
             if not any(name.lower().endswith(ext) for ext in extensions):
                 continue
-            size = os.path.getsize(p)
-            ext = os.path.splitext(name)[1].lower()
-            if ext == ".pdf":
-                text = extract_pdf_text(p)
-            elif ext == ".doc" or ext in MARKITDOWN_EXTS:
-                text = extract_office_text(p)
-            else:
-                text = read_text_file(p)
-            chunks = split_chunks(text)
-            display = os.path.relpath(p, personal_dir)
-            files.append({"name": display, "path": p, "size": size, "chunks": chunks})
+            try:
+                size = os.path.getsize(p)
+                ext = os.path.splitext(name)[1].lower()
+                if ext == ".pdf":
+                    text = extract_pdf_text(p)
+                elif ext == ".doc" or ext in MARKITDOWN_EXTS:
+                    text = extract_office_text(p)
+                else:
+                    text = read_text_file(p)
+                chunks = split_chunks(text)
+                display = os.path.relpath(p, personal_dir)
+                files.append({"name": display, "path": p, "size": size, "chunks": chunks})
+            except Exception as e:
+                logger.warning(f"Skipping damaged/unreadable file during index {p}: {e}")
+                continue
     return files
 
 def retrieve_personal_keyword(personal_index: List[Dict], query: str, k: int = 5) -> List[str]:
