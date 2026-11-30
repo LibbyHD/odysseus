@@ -334,9 +334,10 @@ def test_office_rooms_dossier_witness_bench_constellation_and_handoff(libby_clie
     assert len(dossier["events"]) == 1
     assert len(dossier["witnesses"]) >= 1
 
-    # 3. Witness Bench
+    # 3. Witness Bench (includes SME_Taxonomy_Archivist)
     witnesses = libby_client.get("/api/libbyhd/witnesses").json()["witnesses"]
-    assert len(witnesses) == 4
+    assert len(witnesses) == 5
+    assert any(w["sme_id"] == "SME_Taxonomy_Archivist" for w in witnesses)
     for w in witnesses:
         assert len(w["can_testify"]) >= 1
         assert len(w["cannot_testify"]) >= 1

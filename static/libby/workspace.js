@@ -26,6 +26,12 @@ const state = {
   camY: 0,
   camZoom: 1,
   hoverNodeId: null,
+  selectedNodeId: null,
+  // High-Rise Building & SME_Taxonomy_Archivist state
+  highriseData: null,
+  hrTypeFilter: 'all',
+  hrQuery: '',
+  hrSelectedSpaceId: null,
 };
 
 function esc(s) {
@@ -75,6 +81,9 @@ function switchView(view, { skipHistory = false, commandTab = null, handoffMode 
   if (view === 'graph') {
     $('center-crumb').textContent = 'LibbyHD Connected Mind Map (Obsidian + People + Rooms + Drive)';
     loadConnectedMindMap(state.mapFocusId);
+  } else if (view === 'highrise') {
+    $('center-crumb').textContent = 'LibbyHD High-Rise Building · Floors, Offices, Boardrooms, Cabinets & SME Archivist';
+    loadHighRise();
   } else if (view === 'note') {
     $('center-crumb').textContent = state.vaultPath || 'Obsidian Vault';
     if (!state.vaultPath) openNote('00_HOME/NOW.md', { silentFallback: true, skipHistory: true });
@@ -182,89 +191,102 @@ function renderMarkdown(md) {
   return html;
 }
 
-/* ---------- 1. Complete Interactive Connected Obsidian Mind Map (Force + Pan + Zoom + Drag) ---------- */
-let mindmapRaf = null;
+/* ---------- 1. Clean Structured Concentric Mind Map + Curved Arcs + Node Inspector ---------- */
 let dragNode = null;
 let panning = false;
 let panStartX = 0, panStartY = 0, panOrigX = 0, panOrigY = 0;
 let downScreenX = 0, downScreenY = 0;
+let lastClickTime = 0, lastClickId = null;
 
-function layoutMindMapPhysics(nodes, edges) {
+function layoutMindMapClean(nodes, edges) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  // Deterministic initial placement by kind ring so layout settles fast & cleanly
-  const byKind = { hub: [], person: [], room: [], drive: [], note: [] };
-  nodes.forEach((n) => (byKind[n.kind] || byKind.note).push(n));
+  const ring0 = nodes.filter((n) => (n.ring ?? 3) === 0 || n.kind === 'hub');
+  const ring1 = nodes.filter((n) => n.kind === 'person');
+  const ring2 = nodes.filter((n) => ['room', 'folder', 'drive'].includes(n.kind));
+  const ring3 = nodes.filter((n) => n.kind === 'note');
 
-  byKind.hub.forEach((n) => { n.x = 0; n.y = 0; n.vx = 0; n.vy = 0; n.r = 22; });
-  byKind.person.forEach((n, i) => {
-    const a = (i / Math.max(1, byKind.person.length)) * Math.PI * 2 - Math.PI / 4;
-    n.x = Math.cos(a) * 140; n.y = Math.sin(a) * 140; n.vx = 0; n.vy = 0; n.r = 16;
-  });
-  byKind.room.forEach((n, i) => {
-    const a = (i / Math.max(1, byKind.room.length)) * Math.PI * 2;
-    n.x = Math.cos(a) * 240; n.y = Math.sin(a) * 240; n.vx = 0; n.vy = 0; n.r = 13;
-  });
-  byKind.drive.forEach((n, i) => {
-    const a = (i / Math.max(1, byKind.drive.length)) * Math.PI * 2 + 0.2;
-    n.x = Math.cos(a) * 330; n.y = Math.sin(a) * 330; n.vx = 0; n.vy = 0; n.r = 10;
-  });
-  byKind.note.forEach((n, i) => {
-    const a = (i / Math.max(1, byKind.note.length)) * Math.PI * 2 * 3;
-    const rad = 290 + (i % 7) * 44;
-    n.x = Math.cos(a) * rad; n.y = Math.sin(a) * rad; n.vx = 0; n.vy = 0;
-    n.r = Math.min(14, 5 + Math.sqrt(n.degree || 0) * 2.1);
+  // Ring 0: LibbyHD center
+  ring0.forEach((n) => { n.x = 0; n.y = 0; n.r = 26; });
+
+  // Ring 1: 4 People at crisp cardinal diagonals (plenty of room!)
+  const r1 = 175;
+  ring1.forEach((n, i) => {
+    const a = (i / Math.max(1, ring1.length)) * Math.PI * 2 - Math.PI / 4;
+    n.angle = a;
+    n.x = Math.cos(a) * r1;
+    n.y = Math.sin(a) * r1;
+    n.r = 18;
   });
 
-  // Fast bounded spring-repulsion iterations (smooth Obsidian organic clustering!)
-  const iters = nodes.length > 300 ? 22 : 65;
-  const repulse = nodes.length > 300 ? 1200 : 2800;
-  for (let step = 0; step < iters; step++) {
-    // Repulsion (sampled for large graphs to keep instant load)
-    const stride = nodes.length > 260 ? 3 : 1;
-    for (let i = 0; i < nodes.length; i++) {
-      const a = nodes[i];
-      for (let j = i + 1; j < nodes.length; j += stride) {
-        const b = nodes[j];
-        const dx = a.x - b.x || 0.5;
-        const dy = a.y - b.y || 0.5;
-        const d2 = dx * dx + dy * dy + 80;
-        const f = repulse / d2;
-        const fx = (dx / Math.sqrt(d2)) * f;
-        const fy = (dy / Math.sqrt(d2)) * f;
-        a.vx += fx; a.vy += fy;
-        b.vx -= fx; b.vy -= fy;
-      }
-    }
-    // Edge attraction
-    for (const e of edges) {
-      const a = byId.get(e.from);
-      const b = byId.get(e.to);
-      if (!a || !b) continue;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const dist = Math.hypot(dx, dy) || 1;
-      const desired = (a.kind === 'hub' || b.kind === 'hub') ? 160 : 105;
-      const pull = (dist - desired) * 0.028;
-      const fx = (dx / dist) * pull;
-      const fy = (dy / dist) * pull;
-      a.vx += fx; a.vy += fy;
-      b.vx -= fx; b.vy -= fy;
-    }
-    // Mild gravity & damping
-    for (const n of nodes) {
-      if (n.kind === 'hub') { n.x = 0; n.y = 0; n.vx = 0; n.vy = 0; continue; }
-      n.vx = (n.vx - n.x * 0.004) * 0.72;
-      n.vy = (n.vy - n.y * 0.004) * 0.72;
-      n.x += Math.max(-28, Math.min(28, n.vx));
-      n.y += Math.max(-28, Math.min(28, n.vy));
+  // Sort Ring 2 nodes by kind & parent person angle so connected edges stay short and untangled!
+  const parentAngle = new Map();
+  for (const e of edges) {
+    const a = byId.get(e.from);
+    const b = byId.get(e.to);
+    if (a?.kind === 'person' && b && b.kind !== 'hub') parentAngle.set(b.id, a.angle);
+    else if (b?.kind === 'person' && a && a.kind !== 'hub') parentAngle.set(a.id, b.angle);
+  }
+  const kindOrder = { room: 0, folder: 1, drive: 2 };
+  ring2.sort((a, b) => {
+    const pa = parentAngle.has(a.id) ? parentAngle.get(a.id) : (kindOrder[a.kind] ?? 3) * 2.1;
+    const pb = parentAngle.has(b.id) ? parentAngle.get(b.id) : (kindOrder[b.kind] ?? 3) * 2.1;
+    return pa - pb || a.label.localeCompare(b.label);
+  });
+
+  const r2 = Math.max(335, ring2.length * 16.5);
+  ring2.forEach((n, i) => {
+    const a = (i / Math.max(1, ring2.length)) * Math.PI * 2 - Math.PI / 2;
+    n.angle = a;
+    n.x = Math.cos(a) * r2;
+    n.y = Math.sin(a) * r2;
+    n.r = n.kind === 'room' ? 13 : 11;
+  });
+
+  // Sort Ring 3 (Obsidian notes) by their parent Ring 2 / Ring 1 node's angle so each branch fans cleanly!
+  const noteParentAngle = new Map();
+  for (const e of edges) {
+    const a = byId.get(e.from);
+    const b = byId.get(e.to);
+    if (a && b) {
+      if (a.kind === 'note' && typeof b.angle === 'number' && !noteParentAngle.has(a.id)) noteParentAngle.set(a.id, b.angle);
+      if (b.kind === 'note' && typeof a.angle === 'number' && !noteParentAngle.has(b.id)) noteParentAngle.set(b.id, a.angle);
     }
   }
+  ring3.sort((a, b) => (noteParentAngle.get(a.id) ?? 0) - (noteParentAngle.get(b.id) ?? 0) || a.label.localeCompare(b.label));
+
+  // Place Ring 3 on 1 or 2 spacious outer orbits so labels NEVER collide!
+  const perOrbit = 32;
+  ring3.forEach((n, i) => {
+    const orbitIdx = Math.floor(i / perOrbit);
+    const inOrbit = Math.min(perOrbit, ring3.length - orbitIdx * perOrbit);
+    const posInOrbit = i % perOrbit;
+    const baseR = r2 + 175 + orbitIdx * 115;
+    const a = (posInOrbit / Math.max(1, inOrbit)) * Math.PI * 2 - Math.PI / 2 + orbitIdx * 0.11;
+    n.angle = a;
+    n.x = Math.cos(a) * baseR;
+    n.y = Math.sin(a) * baseR;
+    n.r = Math.min(11, 6 + Math.sqrt(n.degree || 0) * 1.4);
+  });
 }
 
 function visibleMindMapNodes() {
   if (state.mapKindFilter === 'all') return state.mapNodes;
-  if (state.mapKindFilter === 'core') return state.mapNodes.filter((n) => ['hub', 'person', 'room'].includes(n.kind));
+  if (state.mapKindFilter === 'core') return state.mapNodes.filter((n) => ['hub', 'person', 'room', 'folder'].includes(n.kind));
   return state.mapNodes.filter((n) => n.kind === state.mapKindFilter || n.kind === 'hub' || n.kind === 'person');
+}
+
+function drawPillLabel(ctx, text, x, y, font, textColor, bgColor) {
+  ctx.font = font;
+  const tw = ctx.measureText(text).width;
+  const padX = 6, padY = 3, h = 16;
+  ctx.fillStyle = bgColor;
+  ctx.beginPath();
+  ctx.roundRect(x - tw / 2 - padX, y - h / 2 - padY + 1, tw + padX * 2, h + padY, 6);
+  ctx.fill();
+  ctx.fillStyle = textColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y + 1);
 }
 
 function drawMindMap() {
@@ -285,8 +307,7 @@ function drawMindMap() {
   const nodes = visibleMindMapNodes();
   const byId = new Map(nodes.map((n) => [n.id, n]));
 
-  // Active highlight neighborhood (either explicit search focus OR live hovered node!)
-  const activeCenter = state.hoverNodeId || state.mapFocusId;
+  const activeCenter = state.hoverNodeId || state.selectedNodeId || state.mapFocusId;
   let activeSet = null;
   if (activeCenter) {
     activeSet = new Set([activeCenter]);
@@ -300,48 +321,129 @@ function drawMindMap() {
   ctx.translate(W / 2 + state.camX, H / 2 + state.camY);
   ctx.scale(state.camZoom, state.camZoom);
 
-  // Edges
+  // Subtle concentric guide rings
+  for (const rad of [175, 345, 520]) {
+    ctx.beginPath();
+    ctx.arc(0, 0, rad, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(140, 160, 200, 0.06)';
+    ctx.lineWidth = 1 / Math.max(0.5, state.camZoom);
+    ctx.stroke();
+  }
+
+  // Smooth curved Bézier edges
   for (const e of state.mapEdges) {
     const a = byId.get(e.from);
     const b = byId.get(e.to);
     if (!a || !b) continue;
     const isHi = !activeSet || (activeSet.has(a.id) && activeSet.has(b.id));
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const cpx = mx * 0.88;
+    const cpy = my * 0.88;
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.strokeStyle = isHi ? 'rgba(232,178,92,0.34)' : 'rgba(130,140,160,0.06)';
-    ctx.lineWidth = (isHi ? 1.4 : 0.7) / Math.max(0.6, state.camZoom);
+    ctx.quadraticCurveTo(cpx, cpy, b.x, b.y);
+    ctx.strokeStyle = isHi ? 'rgba(232,178,92,0.36)' : 'rgba(130,145,175,0.06)';
+    ctx.lineWidth = (isHi ? 1.5 : 0.7) / Math.max(0.6, state.camZoom);
     ctx.stroke();
   }
 
-  // Nodes
+  // Draw Nodes + Crisp Pill Labels
   for (const n of nodes) {
     const isHi = !activeSet || activeSet.has(n.id);
     const isCenter = activeCenter && n.id === activeCenter;
-    ctx.beginPath();
-    ctx.arc(n.x, n.y, isCenter ? n.r + 3.5 : n.r, 0, Math.PI * 2);
-    ctx.fillStyle = n.color || '#b9b3a9';
-    ctx.globalAlpha = isHi ? 0.96 : 0.16;
-    ctx.fill();
+    ctx.save();
+    ctx.globalAlpha = isHi ? 1 : 0.16;
+
     if (isCenter || n.kind === 'hub' || n.kind === 'person') {
-      ctx.lineWidth = (isCenter ? 2.5 : 1.4) / Math.max(0.6, state.camZoom);
-      ctx.strokeStyle = isCenter ? '#ffffff' : 'rgba(255,255,255,0.45)';
-      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, n.r + 7, 0, Math.PI * 2);
+      ctx.fillStyle = n.color || '#e8b25c';
+      ctx.globalAlpha = isHi ? 0.16 : 0.03;
+      ctx.fill();
+      ctx.globalAlpha = isHi ? 1 : 0.16;
     }
 
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, isCenter ? n.r + 3 : n.r, 0, Math.PI * 2);
+    ctx.fillStyle = n.color || '#b9b3a9';
+    ctx.fill();
+    ctx.lineWidth = (isCenter ? 2.5 : 1.5) / Math.max(0.6, state.camZoom);
+    ctx.strokeStyle = isCenter ? '#ffffff' : 'rgba(13,16,22,0.85)';
+    ctx.stroke();
+
     const showLabel = isCenter
-      || (isHi && (n.kind !== 'note' || n.degree >= 4 || state.camZoom >= 1.15 || (activeSet && activeSet.size <= 24)));
+      || n.kind === 'hub'
+      || n.kind === 'person'
+      || (isHi && (n.kind !== 'note' || nodes.length <= 65 || state.camZoom >= 0.95 || (activeSet && activeSet.size <= 25)));
     if (showLabel) {
-      ctx.font = `${n.kind === 'hub' || n.kind === 'person' || isCenter ? '600' : '500'} ${Math.max(9.5, 11.5 / Math.sqrt(Math.max(0.5, state.camZoom)))}px Inter, sans-serif`;
-      ctx.fillStyle = isHi ? '#f0ebe3' : 'rgba(240,235,227,0.3)';
-      ctx.textAlign = 'center';
-      ctx.fillText(n.label.slice(0, 28), n.x, n.y + n.r + 13);
+      const fSize = n.kind === 'hub' ? 13 : (n.kind === 'person' ? 12 : 10.5);
+      const font = `${(n.kind === 'hub' || n.kind === 'person' || isCenter) ? '600' : '500'} ${fSize}px Inter, sans-serif`;
+      drawPillLabel(ctx, n.label.slice(0, 26), n.x, n.y + n.r + 14, font, '#f2ede4', 'rgba(13,16,22,0.82)');
     }
-    ctx.globalAlpha = 1;
+    ctx.restore();
   }
 
   ctx.restore();
 }
+
+function openNodeInspector(node) {
+  const box = $('node-inspector');
+  if (!box || !node) return;
+  state.selectedNodeId = node.id;
+  $('ni-kind').textContent = `${node.kind.toUpperCase()} · ${node.folder}`;
+  $('ni-title').textContent = node.full_label || node.label;
+  $('ni-sub').textContent = node.subtitle || '';
+
+  const acts = $('ni-actions');
+  acts.innerHTML = '';
+  if (node.drill_query) {
+    const bDrill = document.createElement('button');
+    bDrill.className = 'mini-btn primary';
+    bDrill.textContent = '✦ Expand Cluster';
+    bDrill.addEventListener('click', () => {
+      if ($('graph-focus-input')) $('graph-focus-input').value = node.drill_query;
+      loadConnectedMindMap(node.drill_query);
+    });
+    acts.appendChild(bDrill);
+  }
+  if (node.open_action) {
+    const bOpen = document.createElement('button');
+    bOpen.className = 'mini-btn';
+    bOpen.textContent = node.kind === 'note' ? 'Open Note →' : (node.kind === 'drive' ? 'Open Folder →' : 'Open View →');
+    bOpen.addEventListener('click', () => runOpenAction(node.open_action));
+    acts.appendChild(bOpen);
+  }
+
+  const byId = new Map(state.mapNodes.map((n) => [n.id, n]));
+  const nbrIds = new Set();
+  for (const e of state.mapEdges) {
+    if (e.from === node.id) nbrIds.add(e.to);
+    else if (e.to === node.id) nbrIds.add(e.from);
+  }
+  const nbrs = [...nbrIds].map((id) => byId.get(id)).filter(Boolean).slice(0, 14);
+  $('ni-neighbors').innerHTML = nbrs.length
+    ? nbrs.map((nb) => `<button type="button" class="ni-nbr" data-nid="${esc(nb.id)}">${esc(nb.label)} <span class="muted">(${esc(nb.kind)})</span></button>`).join('')
+    : '<div class="muted" style="font-size:.82em;">Click Expand Cluster to load linked vault notes.</div>';
+  $('ni-neighbors').querySelectorAll('.ni-nbr').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = byId.get(btn.dataset.nid);
+      if (target) {
+        openNodeInspector(target);
+        drawMindMap();
+      }
+    });
+  });
+
+  box.hidden = false;
+  drawMindMap();
+}
+
+$('ni-close')?.addEventListener('click', () => {
+  state.selectedNodeId = null;
+  if ($('node-inspector')) $('node-inspector').hidden = true;
+  drawMindMap();
+});
 
 function screenToWorld(canvas, clientX, clientY) {
   const r = canvas.getBoundingClientRect();
@@ -358,7 +460,7 @@ function hitTestNode(wx, wy) {
   const nodes = visibleMindMapNodes();
   for (let i = nodes.length - 1; i >= 0; i--) {
     const n = nodes[i];
-    if (Math.hypot(n.x - wx, n.y - wy) <= n.r + 6 / state.camZoom) return n;
+    if (Math.hypot(n.x - wx, n.y - wy) <= n.r + 8 / state.camZoom) return n;
   }
   return null;
 }
@@ -372,7 +474,7 @@ function wireMindMapEvents() {
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.14 : 0.88;
-    state.camZoom = Math.max(0.28, Math.min(3.5, state.camZoom * factor));
+    state.camZoom = Math.max(0.28, Math.min(3.2, state.camZoom * factor));
     drawMindMap();
   }, { passive: false });
 
@@ -411,8 +513,8 @@ function wireMindMapEvents() {
     }
     canvas.style.cursor = hit ? 'pointer' : 'grab';
     if (hit && tip) {
-      tip.innerHTML = `<strong>${esc(hit.label)}</strong><div class="muted">${esc(hit.subtitle || hit.folder)}</div><div style="font-size:.82em;color:var(--gold);margin-top:3px;">Click to open →</div>`;
-      tip.style.left = `${Math.min(pt.W - 260, pt.sx + 14)}px`;
+      tip.innerHTML = `<strong>${esc(hit.full_label || hit.label)}</strong><div class="muted">${esc(hit.subtitle || hit.folder)}</div><div style="font-size:.82em;color:var(--gold);margin-top:3px;">Click to inspect · Double-click to open</div>`;
+      tip.style.left = `${Math.min(pt.W - 280, pt.sx + 14)}px`;
       tip.style.top = `${Math.max(8, pt.sy - 12)}px`;
       tip.hidden = false;
     } else if (tip) {
@@ -426,8 +528,16 @@ function wireMindMapEvents() {
     dragNode = null;
     panning = false;
     try { canvas.releasePointerCapture(e.pointerId); } catch {}
-    if (clickedNode && clickedNode.open_action) {
-      runOpenAction(clickedNode.open_action);
+    if (clickedNode) {
+      const now = Date.now();
+      if (lastClickId === clickedNode.id && (now - lastClickTime) < 380) {
+        lastClickId = null;
+        if (clickedNode.open_action) runOpenAction(clickedNode.open_action);
+      } else {
+        lastClickId = clickedNode.id;
+        lastClickTime = now;
+        openNodeInspector(clickedNode);
+      }
     }
   });
 }
@@ -441,22 +551,28 @@ async function loadConnectedMindMap(focus = null) {
     state.mapNodes = g.nodes || [];
     state.mapEdges = g.edges || [];
     state.mapFocusId = g.focus_id || null;
+    state.selectedNodeId = g.focus_id || null;
     state.mapHighlights = new Set(g.highlight_ids || []);
-    layoutMindMapPhysics(state.mapNodes, state.mapEdges);
+    layoutMindMapClean(state.mapNodes, state.mapEdges);
 
-    // Center camera on focus node if present
-    const focusNode = state.mapFocusId ? state.mapNodes.find((n) => n.id === state.mapFocusId) : null;
-    if (focusNode) {
-      state.camZoom = 1.25;
-      state.camX = -focusNode.x * state.camZoom;
-      state.camY = -focusNode.y * state.camZoom;
-    } else {
-      state.camX = 0; state.camY = 0; state.camZoom = 0.85;
+    // Auto-fit zoom cleanly to viewport so nothing is cramped or clipped
+    const canvas = $('obsidian-graph-canvas');
+    const r = canvas?.parentElement?.getBoundingClientRect();
+    const minDim = Math.min(r?.width || 900, r?.height || 620);
+    state.camZoom = Math.max(0.55, Math.min(0.95, minDim / 1120));
+    state.camX = 0;
+    state.camY = 0;
+
+    if (state.mapFocusId) {
+      const focusNode = state.mapNodes.find((n) => n.id === state.mapFocusId);
+      if (focusNode) openNodeInspector(focusNode);
+    } else if ($('node-inspector')) {
+      $('node-inspector').hidden = true;
     }
 
     const st = g.stats || {};
     if ($('graph-stats')) {
-      $('graph-stats').textContent = `${st.shown_nodes || state.mapNodes.length} nodes · ${st.shown_edges || state.mapEdges.length} links (${st.total_vault_notes || 0} vault notes)`;
+      $('graph-stats').textContent = `${st.shown_nodes || state.mapNodes.length} visible · ${st.total_vault_notes || 0} Obsidian notes · ${st.total_vault_links || 0} wikilinks`;
     }
     wireMindMapEvents();
     drawMindMap();
@@ -892,6 +1008,283 @@ async function loadConnectors() {
   }
 }
 $('refresh-connectors-btn')?.addEventListener('click', loadConnectors);
+
+/* ---------- 6B. High-Rise Building & SME_Taxonomy_Archivist ---------- */
+const SPACE_TYPE_META = {
+  office: { icon: '🏢', label: 'Office' },
+  boardroom: { icon: '🏛', label: 'Boardroom' },
+  conference: { icon: '🤝', label: 'Conference' },
+  cabinet: { icon: '🗄', label: 'File Cabinet' },
+};
+
+async function loadHighRise(force = false) {
+  const stack = $('hr-floors-stack');
+  if (stack && !state.highriseData) stack.innerHTML = '<p class="muted">Auditing floors &amp; cabinets with SME_Taxonomy_Archivist…</p>';
+  try {
+    if (force || !state.highriseData) {
+      state.highriseData = await api('/api/libbyhd/highrise');
+    }
+    renderHighRise();
+  } catch (err) {
+    if (stack) stack.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+  }
+}
+
+function renderHighRise() {
+  const data = state.highriseData;
+  if (!data) return;
+  const st = data.stats || {};
+  const strip = $('hr-stats-strip');
+  if (strip) {
+    strip.innerHTML = [
+      `<span class="hr-stat-pill good"><strong>${st.cleanly_filed_notes ?? 0}</strong> / ${st.total_notes ?? 0} notes filed cleanly</span>`,
+      `<span class="hr-stat-pill warn"><strong>${st.needs_review_notes ?? 0}</strong> awaiting sorting desk</span>`,
+      `<span class="hr-stat-pill"><strong>${st.duplicate_notes_quarantined ?? 0}</strong> dupes quarantined in B1</span>`,
+      `<span class="hr-stat-pill"><strong>${st.raw_backup_dirs_quarantined ?? 0}</strong> RAW_BACKUPs isolated</span>`,
+      `<span class="hr-stat-pill lock"><strong>${st.do_not_send_shielded ?? 0}</strong> do_not_send locked</span>`,
+      `<span class="hr-stat-pill"><strong>${st.chat_transcript_files ?? 0}</strong> chat audit logs</span>`,
+      data.blueprint_path ? `<button class="hr-stat-pill good" id="hr-open-bp-btn" style="cursor:pointer;">📐 Open Saved Blueprint →</button>` : '',
+    ].join('');
+    $('hr-open-bp-btn')?.addEventListener('click', () => openNote(data.blueprint_path));
+  }
+
+  const q = (state.hrQuery || '').trim().toLowerCase();
+  const stype = state.hrTypeFilter || 'all';
+  const stack = $('hr-floors-stack');
+  if (!stack) return;
+
+  let firstVisible = null;
+  let selectedMatch = null;
+  const floorHtml = [];
+
+  for (const fl of (data.floors || [])) {
+    const spaces = (fl.spaces || []).filter((sp) => {
+      if (stype !== 'all' && sp.type !== stype) return false;
+      if (!q) return true;
+      const hay = [
+        fl.code, fl.name, fl.ecosystem,
+        sp.name, sp.subtitle, sp.type,
+        ...(sp.tags || []),
+        ...(sp.notes || []).map((n) => n.title),
+        ...(sp.drive_items || []).map((d) => d.name),
+      ].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+    if (!spaces.length) continue;
+
+    for (const sp of spaces) {
+      if (!firstVisible) firstVisible = { fl, sp };
+      if (sp.id === state.hrSelectedSpaceId) selectedMatch = { fl, sp };
+    }
+
+    const cards = spaces.map((sp) => {
+      const m = SPACE_TYPE_META[sp.type] || { icon: '📁', label: sp.type };
+      const cnt = sp.counts || {};
+      const selCls = sp.id === state.hrSelectedSpaceId ? ' selected' : '';
+      return `<button class="hr-space-card${selCls}" data-space-id="${esc(sp.id)}" data-floor-id="${esc(fl.id)}" data-libby-id="hr-space-${esc(sp.id)}">
+        <div class="hr-space-top">
+          <span class="hr-stype ${esc(sp.type)}">${m.icon} ${esc(m.label)}</span>
+          <span class="hr-space-cnt">${cnt.notes || 0} notes · ${cnt.drive || 0} drive</span>
+        </div>
+        <strong>${esc(sp.name)}</strong>
+        <div class="hr-space-sub">${esc(sp.subtitle)}</div>
+      </button>`;
+    }).join('');
+
+    floorHtml.push(`<section class="hr-floor" style="border-left-color:${esc(fl.accent || '#e8b25c')}">
+      <div class="hr-floor-head">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="hr-floor-code">${esc(fl.code)}</span>
+          <h3>${esc(fl.name)}</h3>
+        </div>
+        <span class="hr-floor-eco">${esc(fl.ecosystem)} · <strong>${fl.total_items}</strong> items</span>
+      </div>
+      <div class="hr-spaces-grid">${cards}</div>
+    </section>`);
+  }
+
+  stack.innerHTML = floorHtml.length
+    ? floorHtml.join('')
+    : '<p class="muted">No floors or spaces matched that filter.</p>';
+
+  stack.querySelectorAll('.hr-space-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      const fl = (data.floors || []).find((f) => f.id === card.dataset.floorId);
+      const sp = fl?.spaces?.find((s) => s.id === card.dataset.spaceId);
+      if (fl && sp) {
+        state.hrSelectedSpaceId = sp.id;
+        stack.querySelectorAll('.hr-space-card').forEach((c) => c.classList.toggle('selected', c === card));
+        renderHighRiseDrawer(fl, sp);
+      }
+    });
+  });
+
+  if (selectedMatch) {
+    renderHighRiseDrawer(selectedMatch.fl, selectedMatch.sp);
+  } else if (firstVisible && !state.hrSelectedSpaceId) {
+    state.hrSelectedSpaceId = firstVisible.sp.id;
+    renderHighRiseDrawer(firstVisible.fl, firstVisible.sp);
+  }
+}
+
+function renderHighRiseDrawer(fl, sp) {
+  const drawer = $('hr-space-drawer');
+  if (!drawer) return;
+  const m = SPACE_TYPE_META[sp.type] || { icon: '📁', label: sp.type };
+  const cnt = sp.counts || {};
+
+  const notesHtml = (sp.notes || []).length
+    ? sp.notes.map((n) => `
+      <div class="hr-item-row">
+        <div class="hr-item-main hr-open-note" data-path="${esc(n.path)}">
+          <strong>📝 ${esc(n.title)}</strong>
+          <div class="hr-item-meta">${esc(n.path)} · ${n.degree || 0} links</div>
+        </div>
+        <button class="mini-btn hr-tag-note" data-path="${esc(n.path)}" title="Write SME_Taxonomy_Archivist frontmatter tags to this note">🏷 Tag</button>
+      </div>`).join('')
+    : '<div class="muted" style="font-size:.82em;">No Obsidian notes filed in this space yet.</div>';
+
+  const driveHtml = (sp.drive_items || []).length
+    ? sp.drive_items.map((d) => `
+      <div class="hr-item-row">
+        <div class="hr-item-main hr-open-drive" data-path="${esc(d.path)}" data-type="${esc(d.type)}">
+          <strong>${d.type === 'dir' ? '📁' : '📄'} ${esc(d.name)}</strong>
+          <div class="hr-item-meta">${(d.tags || []).map((t) => `#${t}`).join(' ')}</div>
+        </div>
+      </div>`).join('')
+    : '<div class="muted" style="font-size:.82em;">No Drive folders or files matched this space yet.</div>';
+
+  const eventsHtml = (sp.events || []).length
+    ? sp.events.map((ev) => `
+      <div class="hr-item-row">
+        <div class="hr-item-main">
+          <strong>${esc(ev.event_id)} · ${esc(ev.person_id)}</strong>
+          <div class="hr-item-meta">${esc(ev.summary)} (${esc(ev.source_status)})</div>
+        </div>
+      </div>`).join('')
+    : '';
+
+  drawer.innerHTML = `
+    <div class="hr-drawer-head">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <span class="hr-floor-code">${esc(fl.code)}</span>
+        <span class="hr-stype ${esc(sp.type)}">${m.icon} ${esc(m.label)}</span>
+      </div>
+      <h3>${esc(sp.name)}</h3>
+      <div class="muted" style="font-size:.84em;">${esc(sp.subtitle)}</div>
+    </div>
+    <div class="hr-privacy-box"><strong>Privacy &amp; Filing Boundary:</strong> ${esc(sp.privacy)}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px;">${(sp.tags || []).map((t) => `<span class="hr-tag">#${esc(t)}</span>`).join('')}</div>
+    <div class="hr-drawer-actions">
+      ${sp.drill_query ? `<button class="mini-btn primary" id="hr-drawer-mindmap">✦ Focus in Mind Map</button>` : ''}
+      ${sp.open_action ? `<button class="mini-btn" id="hr-drawer-open">Open Workspace →</button>` : ''}
+    </div>
+    <div class="hr-sec-label">Obsidian Notes Filed Here (${cnt.notes || 0})</div>
+    <div class="hr-item-list">${notesHtml}</div>
+    <div class="hr-sec-label">Google Drive &amp; Cabinets (${cnt.drive || 0})</div>
+    <div class="hr-item-list">${driveHtml}</div>
+    ${eventsHtml ? `<div class="hr-sec-label">Event Ledger (${cnt.events || 0})</div><div class="hr-item-list">${eventsHtml}</div>` : ''}
+  `;
+
+  $('hr-drawer-mindmap')?.addEventListener('click', () => {
+    const inp = $('graph-focus-input');
+    if (inp) inp.value = sp.drill_query || '';
+    state.mapFocusId = sp.drill_query || null;
+    switchView('graph');
+  });
+  $('hr-drawer-open')?.addEventListener('click', () => runOpenAction(sp.open_action));
+  drawer.querySelectorAll('.hr-open-note').forEach((el) => el.addEventListener('click', () => openNote(el.dataset.path)));
+  drawer.querySelectorAll('.hr-open-drive').forEach((el) => el.addEventListener('click', () => {
+    if (el.dataset.type === 'dir') {
+      runOpenAction({ type: 'open_drive', path: el.dataset.path, query: '' });
+    } else {
+      runOpenAction({ type: 'preview_drive_file', path: el.dataset.path });
+    }
+  }));
+  drawer.querySelectorAll('.hr-tag-note').forEach((btn) => btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      const res = await api('/api/libbyhd/taxonomy/tag-note', {
+        method: 'POST',
+        body: JSON.stringify({ path: btn.dataset.path }),
+      });
+      toast(`Tagged ${res.path} → ${res.classification.floor_code} (${res.classification.tags.slice(0, 3).join(', ')})`);
+      btn.textContent = '✓ Tagged';
+    } catch (err) {
+      toast(err.message);
+      btn.disabled = false;
+    }
+  }));
+}
+
+$('hr-classify-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const inp = $('hr-classify-input');
+  const box = $('hr-classify-result');
+  const val = (inp?.value || '').trim();
+  if (!val || !box) return;
+  try {
+    const res = await api('/api/libbyhd/taxonomy/classify', {
+      method: 'POST',
+      body: JSON.stringify({ text: val, filename: val }),
+    });
+    const flags = (res.privacy_flags || []).map((f) => `<span class="hr-flag">⚠ ${esc(f)}</span>`).join('');
+    const tags = (res.tags || []).map((t) => `<span class="hr-tag">#${esc(t)}</span>`).join('');
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <strong>🏷 SME_Taxonomy_Archivist → ${esc(res.floor_code)} · ${esc(res.space_name)} (${esc(res.space_type)})</strong>
+        <button class="mini-btn" id="hr-jump-classified">Open Space →</button>
+      </div>
+      <div>${esc(res.reason)}</div>
+      <div>${flags}${tags}</div>
+    `;
+    box.hidden = false;
+    $('hr-jump-classified')?.addEventListener('click', () => {
+      state.hrSelectedSpaceId = res.space_id;
+      state.hrTypeFilter = 'all';
+      state.hrQuery = '';
+      if ($('hr-search-input')) $('hr-search-input').value = '';
+      document.querySelectorAll('.hr-chip').forEach((c) => c.classList.toggle('active', c.dataset.stype === 'all'));
+      renderHighRise();
+    });
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+$('hr-search-input')?.addEventListener('input', (e) => {
+  state.hrQuery = e.target.value || '';
+  renderHighRise();
+});
+document.querySelectorAll('.hr-chip').forEach((btn) => btn.addEventListener('click', () => {
+  document.querySelectorAll('.hr-chip').forEach((x) => x.classList.toggle('active', x === btn));
+  state.hrTypeFilter = btn.dataset.stype || 'all';
+  renderHighRise();
+}));
+$('hr-refresh-btn')?.addEventListener('click', () => { state.highriseData = null; loadHighRise(true); toast('High-Rise re-audited'); });
+$('hr-blueprint-toggle')?.addEventListener('click', () => {
+  const b = $('hr-blueprint-box');
+  if (b) b.hidden = !b.hidden;
+});
+$('hr-blueprint-cancel')?.addEventListener('click', () => { if ($('hr-blueprint-box')) $('hr-blueprint-box').hidden = true; });
+$('hr-blueprint-save')?.addEventListener('click', async () => {
+  const ta = $('hr-blueprint-text');
+  const content = (ta?.value || '').trim();
+  if (!content) { toast('Paste your High-Rise blueprint text first'); return; }
+  try {
+    const res = await api('/api/libbyhd/highrise/blueprint', {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    });
+    if ($('hr-blueprint-box')) $('hr-blueprint-box').hidden = true;
+    toast(`Saved to Obsidian: ${res.path}`);
+    state.highriseData = null;
+    loadVaultTree();
+    loadHighRise(true);
+  } catch (err) {
+    toast(err.message);
+  }
+});
 
 /* ---------- Shell Navigation & Boot ---------- */
 function goBack() {

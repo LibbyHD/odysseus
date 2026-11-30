@@ -4,6 +4,16 @@ All notable changes made to the LibbyHD edition of Odysseus (`C:\Users\15192\fam
 
 ## 2026-11-30
 
+### LibbyHD High-Rise Building Architecture, `SME_Taxonomy_Archivist` & Clean Concentric Mind Map
+- **Sorting, Tagging & High-Rise Filing SME (`SME_Taxonomy_Archivist` in `services/libby_router.py`, `services/libby_highrise.py`):**
+  - Added `SME_Taxonomy_Archivist` as the 5th Witness on the Witness Bench with explicit `can_testify` / `cannot_testify` guardrails (non-destructive filing, quarantines `(1)` duplicates and `RAW_BACKUP_*` clutter to Basement Vault `B1` instead of deleting raw originals, enforces strict Callum vs. Finnley separation, Kellsie/ODSP wall, and `do_not_send` privacy lock).
+  - New endpoints in `routes/libbyhd_routes.py`: `GET /api/libbyhd/highrise`, `POST /api/libbyhd/taxonomy/classify`, `POST /api/libbyhd/taxonomy/tag-note`, and `POST /api/libbyhd/highrise/blueprint`.
+- **Interactive 7-Floor High-Rise Building UI (`🏢 High-Rise` in `static/libby/workspace.{html,css,js}`):**
+  - Multi-floor ecosystem view (`PH · F6` Executive Boardroom, `F5` Paediatric Care Wing with separated Callum & Finnley suites, `F4` Advocacy/ODSP/SSAH/DTC, `F3` Medical & Kellsie Care Relief, `F2` Rogers/FOI/Finance, `F1` Lobby/Triage/Sorting Desk/Chat Audit Cabinet, `B1` Basement Raw Vault & Quarantine) with typed **Offices**, **Boardrooms**, **Conference Rooms**, and **File Cabinets**, live real-data counts, inline **Auto-Sort & Tag** tester, one-click non-destructive YAML note tagging, Mind Map focus links, and an inline **Paste ChatGPT Blueprint** importer (`00_HOME/HIGHRISE_BLUEPRINT.md`).
+- **Structured Concentric Connected Mind Map + Node Inspector (`services/libby_workspace.py`, `static/libby/workspace.*`):**
+  - Replaced tangled spring cloud with deterministic non-overlapping concentric rings (Hub → 4 People → Rooms + Obsidian Folder Clusters + Clean Drive Hubs → Progressive Drill-Down Notes), curved Bézier edges, crisp pill-backed labels, automatic default hiding of `RAW_BACKUP_*` and `(1)` duplicates, and a slide-in **Node Inspector Drawer** (`✦ Expand Cluster`, `Open`, clickable connected neighbors).
+  - Bumped service worker cache (`static/sw.js`) to `odysseus-v1167-libbyhd-highrise`.
+
 ### Fast Boot, Interactive Connected Mind Map, Advocate Presenter & Live Connectors
 - **Fixed 4-minute startup freeze (`src/personal_docs.py`, `src/app_initializer.py`):** `PersonalDocsManager` now supports `defer_refresh=True` (enabled at server startup) so Libby binds port `7000` in seconds while refreshing the keyword fallback index quietly in a background daemon thread (ChromaDB `48,642` chunks stay ready immediately).
 - **Complete Connected LibbyHD Mind Map (`services/libby_workspace.py`, `routes/workspace_routes.py`, `static/libby/workspace.*`):**

@@ -228,6 +228,21 @@ WITNESS_BENCH: List[Dict[str, Any]] = [
             "Formal legal representation or claiming unreceived agency recordings exist without proof",
         ],
     },
+    {
+        "sme_id": "SME_Taxonomy_Archivist",
+        "name": "Sorting, Tagging & High-Rise Filing Archivist",
+        "role": "Auto-Classification · Tag Taxonomy · Floor/Office/Cabinet Filing · Duplicate Quarantine",
+        "rooms": [r["id"] for r in OFFICE_ROOMS],
+        "can_testify": [
+            "Exact High-Rise Floor, Office/Boardroom/Conference Room/File Cabinet placement and tag taxonomy for every note, Drive file, or triage record",
+            "Detection of duplicate copies like (1)/(2), RAW_BACKUP clutter, untagged notes, and privacy-sensitive boundaries (do_not_send, Kellsie isolation, Callum vs. Finnley separation)",
+            "Provenance of every learned routing/sorting rule confirmed by Matthew",
+        ],
+        "cannot_testify": [
+            "Deleting or overwriting raw originals (duplicates and raw backups are quarantined into Basement Vault B1, never deleted)",
+            "Altering verbatim severity quotes, calculating medication doses, or merging Callum (USER-003) and Finnley (USER-004)",
+        ],
+    },
 ]
 
 

@@ -472,8 +472,8 @@ def build_connected_mindmap(
     focus: Optional[str] = None,
     include_all_notes: bool = False,
 ) -> Dict[str, Any]:
-    """Complete connected LibbyHD Mind Map uniting Obsidian [[wikilinks]], People,
-    Office Rooms, Synced Drive Hubs, and Live Event Ledger records (zero manual entry)."""
+    """Structured, non-messy LibbyHD Mind Map uniting Obsidian Vault Folders & Notes,
+    People, Office Rooms, and Clean Google Drive Categories with drill-down expansion."""
     from services.libbyhd_service import LIBBY_PEOPLE
     from services.libby_router import list_office_rooms_status
 
@@ -486,6 +486,12 @@ def build_connected_mindmap(
     nodes: List[Dict[str, Any]] = []
     edges: List[Dict[str, str]] = []
     edge_set = set()
+    node_ids_seen = set()
+
+    def add_node(nd: Dict[str, Any]):
+        if nd["id"] not in node_ids_seen:
+            node_ids_seen.add(nd["id"])
+            nodes.append(nd)
 
     def add_edge(src: str, dst: str):
         if src == dst:
@@ -495,21 +501,28 @@ def build_connected_mindmap(
             edge_set.add(k)
             edges.append({"from": src, "to": dst})
 
-    # 1. Core Libby Hub
-    nodes.append({
+    # Folder counts across all 1,052 real Obsidian notes
+    folder_notes: Dict[str, List[Dict[str, Any]]] = {}
+    for n in all_obs_nodes:
+        folder_notes.setdefault(n["folder"], []).append(n)
+
+    # 1. Core Hub
+    add_node({
         "id": "hub:libby",
         "label": "LibbyHD",
         "kind": "hub",
+        "ring": 0,
         "folder": "SYSTEM",
         "color": "#e8b25c",
+        "count": total_vault_notes,
         "degree": 20,
         "subtitle": f"{total_vault_notes} Obsidian notes · {total_vault_links} wikilinks",
         "open_action": {"type": "open_view", "view": "connectors"},
     })
 
-    # 2. People (strictly separate!)
+    # 2. People (Ring 1 — 4 clean primary anchors, strictly separated!)
     person_keywords = {
-        "USER-001": ("matthew", "odsp", "ostomy", "dental", "traverse", "obia"),
+        "USER-001": ("matthew", "odsp", "ostomy", "dental", "traverse", "obia", "mccss"),
         "USER-002": ("kellsie", "coverage", "respite", "relief"),
         "USER-003": ("callum", "baby a"),
         "USER-004": ("finnley", "finley", "baby b", "svt", "ssah", "propranolol"),
@@ -518,14 +531,18 @@ def build_connected_mindmap(
         if pid == "HOUSEHOLD":
             continue
         nid = f"person:{pid}"
-        nodes.append({
+        matched_cnt = sum(1 for n in all_obs_nodes if any(k in f"{n['label']} {n['id']}".lower() for k in person_keywords[pid]))
+        add_node({
             "id": nid,
             "label": p["short"],
             "kind": "person",
+            "ring": 1,
             "folder": "PEOPLE",
             "color": p["accent"],
-            "degree": 12,
-            "subtitle": f"{p['role']} · {pid}",
+            "count": matched_cnt,
+            "degree": 14,
+            "subtitle": f"{p['role']} · {matched_cnt} linked vault notes",
+            "drill_query": p["short"],
             "open_action": {
                 "type": "open_view",
                 "view": "advocate",
@@ -539,114 +556,175 @@ def build_connected_mindmap(
         })
         add_edge("hub:libby", nid)
 
-    # 3. Office Rooms (with live Event/Triage counts)
+    # 3. Office Rooms / Life Domains (Ring 2 — 9 clean domain clusters)
     rooms = list_office_rooms_status(db, owner)
     for r in rooms:
         rid = f"room:{r['id']}"
-        nodes.append({
+        add_node({
             "id": rid,
             "label": r["name"].replace(" Office", ""),
             "kind": "room",
+            "ring": 2,
             "folder": "ROOMS",
             "color": r["accent"],
-            "degree": 8 + r["event_count"] + r["pending_triage"],
-            "subtitle": f"{r['event_count']} ledger · {r['pending_triage']} triage · {r['risk']}",
+            "count": r["event_count"] + r["pending_triage"],
+            "degree": 8 + r["event_count"],
+            "subtitle": f"{r['event_count']} ledger · {r['pending_triage']} triage · {r['risk']} risk",
+            "drill_query": r["name"].replace(" Office", "").split("/")[0].strip(),
             "open_action": {"type": "open_view", "view": "command", "tab": "queues"},
         })
-        add_edge("hub:libby", rid)
         if r["default_person"] in person_keywords:
             add_edge(f"person:{r['default_person']}", rid)
+        else:
+            add_edge("hub:libby", rid)
 
-    # 4. Synced Google Drive Evidence Hubs (top directories from MyDrive_docs)
+    # 4. Obsidian Vault Folder Clusters (Ring 2 — clean overview of ALL 1,052 notes without hairball!)
+    key_folders = [
+        ("00_HOME", "Home & Queues"),
+        ("02_CASES", "Cases"),
+        ("03_ORGANIZATIONS", "Agencies"),
+        ("04_DOMAINS", "Domains"),
+        ("08_TASKS", "Tasks"),
+        ("09_SOURCES", "Sources"),
+        ("11_TRANSCRIPTS", "Transcripts"),
+    ]
+    for fcode, flabel in key_folders:
+        f_list = folder_notes.get(fcode, [])
+        if not f_list:
+            continue
+        fid = f"folder:{fcode}"
+        add_node({
+            "id": fid,
+            "label": f"{flabel} ({len(f_list)})",
+            "kind": "folder",
+            "ring": 2,
+            "folder": fcode,
+            "color": FOLDER_COLORS.get(fcode, "#7fb2e6"),
+            "count": len(f_list),
+            "degree": 7,
+            "subtitle": f"Obsidian folder {fcode} · {len(f_list)} notes — click to expand",
+            "drill_query": fcode,
+            "open_action": {"type": "open_note", "path": f_list[0]["id"]},
+        })
+        add_edge("hub:libby", fid)
+
+    # 5. Clean Google Drive Evidence Hubs (Ring 2 — skip noisy RAW_BACKUP_NOT_SOURCE_OF_TRUTH clutter by default!)
     drive_root = get_drive_root()
     if drive_root:
-        drive_dirs = sorted(
-            [d for d in drive_root.iterdir() if d.is_dir() and not d.name.startswith(".") and d.name != "FAMILYOS_KNOWLEDGE_GRAPH"],
-            key=lambda x: x.name.lower(),
-        )[:10]
-        for d in drive_dirs:
+        clean_drive_dirs = []
+        for d in sorted(drive_root.iterdir(), key=lambda x: x.name.lower()):
+            if not d.is_dir() or d.name.startswith(".") or d.name == "FAMILYOS_KNOWLEDGE_GRAPH":
+                continue
+            if not include_all_notes and d.name.upper().startswith("RAW_BACKUP"):
+                continue
+            clean_drive_dirs.append(d)
+        for d in clean_drive_dirs[:6]:
             did = f"drive:{d.name}"
-            nodes.append({
+            nice = d.name.replace("__PRESERVE_ORIGINALS", "").replace("_", " ").strip()[:24]
+            add_node({
                 "id": did,
-                "label": d.name[:24],
+                "label": nice,
                 "kind": "drive",
+                "ring": 2,
                 "folder": "DRIVE",
                 "color": "#5cc8b0",
-                "degree": 4,
+                "count": 0,
+                "degree": 5,
                 "subtitle": f"Google Drive folder · {d.name}",
                 "open_action": {"type": "open_drive", "path": d.name, "query": ""},
             })
-            add_edge("hub:libby", did)
             dlow = d.name.lower()
             if "audio" in dlow or "rogers" in dlow:
-                add_edge(did, "room:rogers_dispute")
-            if "mccss" in dlow or "odsp" in dlow:
-                add_edge(did, "room:odsp_mccss")
-            if "kellsie" in dlow:
-                add_edge(did, "person:USER-002")
+                add_edge("room:rogers_dispute", did)
+            elif "mccss" in dlow or "odsp" in dlow:
+                add_edge("room:odsp_mccss", did)
+            elif "kellsie" in dlow:
+                add_edge("person:USER-002", did)
+            else:
+                add_edge("hub:libby", did)
 
-    # 5. Real Obsidian Notes & [[Wikilinks]] (auto-connected to People + Rooms!)
+    # 6. Progressive Drill-Down Notes (Ring 3):
+    # - When `focus` is given (e.g. clicking a Person, Folder, Room, or searching "Finnley"/"ODSP"/"02_CASES"),
+    #   bloom up to 36 clean matching Obsidian notes + their real [[wikilinks]]!
+    # - When NO focus is given & include_all_notes=False, show ONLY the top 14 cleanest primary hub notes
+    #   (filtering out duplicate "(1)" backup titles) so the default map is crystal-clear & readable!
+    fq = (focus or "").strip().lower()
     if include_all_notes:
-        chosen_obs = all_obs_nodes
-    else:
-        # Focus neighborhood + top connected hub notes + key folders (00_HOME, 01_PEOPLE, 02_CASES)
+        chosen_obs = all_obs_nodes[:260]
+    elif fq:
         hi_set = set(og.get("highlight_ids") or [])
-        chosen_obs = []
-        seen_obs = set()
+        scored_notes = []
         for n in all_obs_nodes:
-            if n["id"] in hi_set or n["degree"] >= 2 or n["folder"] in ("00_HOME", "01_PEOPLE", "02_CASES"):
-                chosen_obs.append(n)
-                seen_obs.add(n["id"])
-                if len(chosen_obs) >= 120:
-                    break
-        if len(chosen_obs) < 60:
-            for n in all_obs_nodes:
-                if n["id"] not in seen_obs:
-                    chosen_obs.append(n)
-                    seen_obs.add(n["id"])
-                    if len(chosen_obs) >= 80:
-                        break
+            low_blob = f"{n['label']} {n['id']} {n['folder']}".lower()
+            if n["id"] in hi_set or fq in low_blob:
+                # Filter noisy duplicate "(1)" notes unless specifically searched
+                if "(1)" in n["label"] and "(1)" not in fq:
+                    continue
+                sc = (50 if n["id"] == og.get("focus_id") else 0) + (20 if fq in n["label"].lower() else 0) + n["degree"]
+                scored_notes.append((sc, n))
+        scored_notes.sort(key=lambda x: (-x[0], x[1]["label"].lower()))
+        chosen_obs = [n for _, n in scored_notes[:34]]
+    else:
+        # Clean default outer ring: top 14 real non-duplicate hub notes from key folders
+        chosen_obs = [
+            n for n in all_obs_nodes
+            if "(1)" not in n["label"]
+            and not n["label"].lower().startswith("topic -")
+            and n["folder"] in ("00_HOME", "02_CASES", "03_ORGANIZATIONS")
+        ][:14]
+        if len(chosen_obs) < 6:
+            chosen_obs = [n for n in all_obs_nodes if "(1)" not in n["label"]][:12]
 
     chosen_ids = {n["id"] for n in chosen_obs}
     for n in chosen_obs:
         oid = f"note:{n['id']}"
-        nodes.append({
+        add_node({
             "id": oid,
             "vault_path": n["id"],
-            "label": n["label"],
+            "label": n["label"][:30],
+            "full_label": n["label"],
             "kind": "note",
+            "ring": 3,
             "folder": n["folder"],
             "color": n["color"],
+            "count": n["degree"],
             "degree": n["degree"],
-            "subtitle": f"Obsidian · {n['id']} · {n['degree']} link(s)",
+            "subtitle": f"Obsidian · {n['id']} · {n['degree']} wikilink(s)",
+            "drill_query": n["label"],
             "open_action": {"type": "open_note", "path": n["id"]},
         })
+        # Connect note to its most specific parent (Room, Person, or Vault Folder — NOT everything at once!)
         low_title = f"{n['label']} {n['id']}".lower()
-        for pid, kws in person_keywords.items():
-            if any(k in low_title for k in kws):
-                add_edge(f"person:{pid}", oid)
-        if "rogers" in low_title:
-            add_edge("room:rogers_dispute", oid)
-        elif "formula" in low_title or "hespeler" in low_title:
-            add_edge("room:formula_supply", oid)
-        elif "odsp" in low_title or "traverse" in low_title or "obia" in low_title:
-            add_edge("room:odsp_mccss", oid)
-        elif "finnley" in low_title or "svt" in low_title or "ssah" in low_title:
-            add_edge("room:finnley_care", oid)
+        attached = False
+        if "finnley" in low_title or "svt" in low_title or "ssah" in low_title:
+            add_edge("room:finnley_care", oid); attached = True
         elif "callum" in low_title:
-            add_edge("room:callum_care", oid)
-        elif n["folder"] == "00_HOME":
-            add_edge("hub:libby", oid)
+            add_edge("room:callum_care", oid); attached = True
+        elif "odsp" in low_title or "traverse" in low_title or "obia" in low_title:
+            add_edge("room:odsp_mccss", oid); attached = True
+        elif "rogers" in low_title:
+            add_edge("room:rogers_dispute", oid); attached = True
+        elif "formula" in low_title or "hespeler" in low_title:
+            add_edge("room:formula_supply", oid); attached = True
+        elif "kellsie" in low_title:
+            add_edge("room:kellsie_support", oid); attached = True
+        elif "matthew" in low_title or "ostomy" in low_title or "dental" in low_title:
+            add_edge("room:matthew_medical", oid); attached = True
+        if not attached:
+            f_node = f"folder:{n['folder']}"
+            if f_node in node_ids_seen:
+                add_edge(f_node, oid)
+            else:
+                add_edge("hub:libby", oid)
 
+    # Real [[wikilink]] edges between visible notes
     for e in all_obs_edges:
         if e["from"] in chosen_ids and e["to"] in chosen_ids:
             add_edge(f"note:{e['from']}", f"note:{e['to']}")
 
-    # Focus & highlight IDs mapped to prefixed mindmap IDs
     focus_node_id = None
     highlight_ids: List[str] = []
-    if focus and focus.strip():
-        fq = focus.strip().lower()
+    if fq:
         if og.get("focus_id") and og["focus_id"] in chosen_ids:
             focus_node_id = f"note:{og['focus_id']}"
         else:
@@ -665,6 +743,7 @@ def build_connected_mindmap(
     return {
         "ok": True,
         "available": True,
+        "focus": focus or "",
         "stats": {
             "total_vault_notes": total_vault_notes,
             "total_vault_links": total_vault_links,
@@ -973,6 +1052,16 @@ def run_workspace_chat(
             "reply": "Opened the **Triage Queue** so you can confirm or teach Libby on any pending items.",
             "spoken_reply": "Opening Triage Queue.",
             "actions": [{"type": "open_view", "view": "triage", "label": "Inbox Triage"}],
+            "citations": [],
+        }
+
+    # Open High-Rise Building / Taxonomy Sorting SME
+    if any(k in low for k in ("high-rise", "highrise", "high rise", "building", "floors", "file cabinet", "boardroom", "taxonomy", "sorting sme")):
+        return {
+            "ok": True,
+            "reply": "Opened the **Libby High-Rise Building** (Floors F6–B1 with Offices, Boardrooms, Conference Rooms, File Cabinets & `SME_Taxonomy_Archivist`).",
+            "spoken_reply": "Opening the Libby High-Rise building.",
+            "actions": [{"type": "open_view", "view": "highrise", "label": "🏢 High-Rise"}],
             "citations": [],
         }
 

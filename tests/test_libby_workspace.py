@@ -217,3 +217,86 @@ def test_connectors_health_and_instant_proof_advocate_safe(ws_client):
     ids = {c["id"] for c in conn["connectors"]}
     assert {"obsidian", "mydrive_local", "ai_models", "google_photos_drive"}.issubset(ids)
 
+
+def test_highrise_building_sme_taxonomy_archivist_and_auto_tagging(ws_client, tmp_path):
+    # Add a duplicate "(1)" note and RAW_BACKUP folder to verify non-destructive Basement B1 quarantine
+    drive = tmp_path / "MyDrive_docs"
+    vault = drive / "FAMILYOS_KNOWLEDGE_GRAPH"
+    (vault / "02_CASES" / "Finnley SVT (1).md").write_text("# Duplicate copy\n", encoding="utf-8")
+    (drive / "RAW_BACKUP_NOT_SOURCE_OF_TRUTH").mkdir(exist_ok=True)
+
+    # Clear caches so newly added fixture files are picked up
+    from services.libby_workspace import _invalidate_vault_cache
+    from services.libby_highrise import invalidate_highrise_cache
+    _invalidate_vault_cache()
+    invalidate_highrise_cache()
+
+    # 1. Mind Map default view hides RAW_BACKUP and (1) duplicates while keeping clean folder clusters
+    mm = ws_client.get("/api/workspace/mindmap").json()
+    assert mm["ok"] is True
+    assert any(n["kind"] == "folder" for n in mm["nodes"])
+    assert all("raw_backup" not in n["id"].lower() for n in mm["nodes"])
+    assert all("(1)" not in n["label"] for n in mm["nodes"] if n["kind"] == "note")
+
+    # 2. High-Rise directory exposes all 7 floors (F6..B1) and all 4 space types
+    hr = ws_client.get("/api/libbyhd/highrise").json()
+    assert hr["ok"] is True
+    assert hr["sme"]["sme_id"] == "SME_Taxonomy_Archivist"
+    floor_ids = [f["id"] for f in hr["floors"]]
+    assert floor_ids == ["F6", "F5", "F4", "F3", "F2", "F1", "B1"]
+    space_types = {sp["type"] for fl in hr["floors"] for sp in fl["spaces"]}
+    assert space_types == {"office", "boardroom", "conference", "cabinet"}
+    assert hr["stats"]["duplicate_notes_quarantined"] >= 1
+    assert hr["stats"]["raw_backup_dirs_quarantined"] >= 1
+
+    # 3. SME_Taxonomy_Archivist classification enforces strict twin separation & privacy walls
+    c_finn = ws_client.post("/api/libbyhd/taxonomy/classify", json={
+        "text": "Finnley paced feed 45m and SVT check", "filename": "finnley_log.md",
+    }).json()
+    assert c_finn["floor_id"] == "F5"
+    assert c_finn["space_id"] == "f5_finnley_office"
+    assert c_finn["person_id"] == "USER-004"
+
+    c_callum = ws_client.post("/api/libbyhd/taxonomy/classify", json={
+        "text": "Callum morning bottle feed 20 min", "filename": "callum_log.md",
+    }).json()
+    assert c_callum["floor_id"] == "F5"
+    assert c_callum["space_id"] == "f5_callum_office"
+    assert c_callum["person_id"] == "USER-003"
+
+    c_both = ws_client.post("/api/libbyhd/taxonomy/classify", json={
+        "text": "Callum and Finnley both fed this morning",
+    }).json()
+    assert "twin_separation_required" in c_both["privacy_flags"]
+
+    c_wall = ws_client.post("/api/libbyhd/taxonomy/classify", json={
+        "text": "Kellsie obstetric clinic note for ODSP packet",
+    }).json()
+    assert "kellsie_odsp_wall" in c_wall["privacy_flags"]
+
+    c_lock = ws_client.post("/api/libbyhd/taxonomy/classify", json={
+        "text": "Private strategy memo", "source_status": "do_not_send",
+    }).json()
+    assert c_lock["floor_id"] == "B1"
+    assert c_lock["space_id"] == "b1_locked_cabinet"
+
+    # 4. Non-destructive YAML auto-tagging preserves body verbatim
+    tag_res = ws_client.post("/api/libbyhd/taxonomy/tag-note", json={
+        "path": "02_CASES/Finnley SVT.md",
+    })
+    assert tag_res.status_code == 200
+    assert tag_res.json()["classification"]["floor_id"] == "F5"
+    re_read = ws_client.get("/api/workspace/vault/note", params={"path": "02_CASES/Finnley SVT.md"}).json()
+    assert re_read["frontmatter"].get("highrise_floor") == "F5"
+    assert "Cardiology plan linked from" in re_read["body"]
+
+    # 5. Save iPhone ChatGPT High-Rise Blueprint into Obsidian
+    bp = ws_client.post("/api/libbyhd/highrise/blueprint", json={
+        "content": "## Floor 7 — Custom Roof Garden\n- Quiet planning deck",
+    })
+    assert bp.status_code == 200
+    assert bp.json()["path"] == "00_HOME/HIGHRISE_BLUEPRINT.md"
+    hr_after = ws_client.get("/api/libbyhd/highrise").json()
+    assert hr_after["blueprint_path"] == "00_HOME/HIGHRISE_BLUEPRINT.md"
+
+

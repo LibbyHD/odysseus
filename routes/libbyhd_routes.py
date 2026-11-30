@@ -41,6 +41,12 @@ from services.libby_agent_control import (
     save_approved_folders,
     update_feedback_item,
 )
+from services.libby_highrise import (
+    apply_taxonomy_tags_to_note,
+    build_highrise_directory,
+    classify_artifact,
+    save_highrise_blueprint,
+)
 from services.libby_router import (
     OFFICE_ROOMS,
     WITNESS_BENCH,
@@ -959,5 +965,52 @@ def setup_libbyhd_routes() -> APIRouter:
     def libbyhd_list_chat_transcripts(request: Request):
         _caller(request)
         return list_chat_transcripts()
+
+    # ------------------------------------------------------------------
+    # High-Rise Building Spatial Directory & SME_Taxonomy_Archivist
+    # ------------------------------------------------------------------
+
+    @router.get("/highrise")
+    def libbyhd_highrise_directory(request: Request):
+        user = _caller(request)
+        db = SessionLocal()
+        try:
+            return build_highrise_directory(db, user)
+        finally:
+            db.close()
+
+    @router.post("/taxonomy/classify")
+    async def libbyhd_taxonomy_classify(request: Request):
+        _caller(request)
+        data = await request.json()
+        return classify_artifact(
+            str(data.get("text") or ""),
+            filename=str(data.get("filename") or ""),
+            folder=str(data.get("folder") or ""),
+            source_status=str(data.get("source_status") or ""),
+        )
+
+    @router.post("/taxonomy/tag-note")
+    async def libbyhd_taxonomy_tag_note(request: Request):
+        _caller(request)
+        data = await request.json()
+        path = str(data.get("path") or "").strip()
+        if not path:
+            raise HTTPException(400, "Note path is required")
+        try:
+            return apply_taxonomy_tags_to_note(path)
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.post("/highrise/blueprint")
+    async def libbyhd_save_highrise_blueprint(request: Request):
+        _caller(request)
+        data = await request.json()
+        try:
+            return save_highrise_blueprint(str(data.get("content") or ""))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
 
     return router

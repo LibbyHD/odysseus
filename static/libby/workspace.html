@@ -21,6 +21,7 @@
 
     <nav class="tb-views" aria-label="Primary LibbyHD navigation">
       <button class="v-tab active" data-view="graph" data-libby-id="nav-mindmap">✦ Mind Map</button>
+      <button class="v-tab" data-view="highrise" data-libby-id="nav-highrise">🏢 High-Rise</button>
       <button class="v-tab" data-view="note" data-libby-id="nav-notes">📝 Notes</button>
       <button class="v-tab" data-view="drive" data-libby-id="nav-drive">📁 Drive</button>
       <button class="v-tab" data-view="advocate" data-libby-id="nav-advocate">🛡 Advocate</button>
@@ -93,12 +94,86 @@
         <div class="graph-stage">
           <canvas id="obsidian-graph-canvas"></canvas>
           <div id="graph-tooltip" class="graph-tip" hidden></div>
+          <aside id="node-inspector" class="node-inspector" hidden aria-label="Selected node details">
+            <div class="ni-head">
+              <div>
+                <span id="ni-kind" class="ni-kind">NODE</span>
+                <h3 id="ni-title">Node</h3>
+              </div>
+              <button id="ni-close" class="mini-btn" aria-label="Close inspector">&times;</button>
+            </div>
+            <div id="ni-sub" class="muted" style="font-size:.84em;"></div>
+            <div class="ni-actions" id="ni-actions"></div>
+            <div class="ni-sec-head">Connected Nodes</div>
+            <div id="ni-neighbors" class="ni-neighbors"></div>
+          </aside>
           <div class="graph-legend">
             <span><i style="background:#e8b25c"></i> Hub / Matthew</span>
             <span><i style="background:#7fb2e6"></i> Callum (A)</span>
             <span><i style="background:#c9a0e8"></i> Finnley (B) / Cases</span>
             <span><i style="background:#5cc8b0"></i> Kellsie / Drive</span>
-            <span class="muted">Scroll to zoom · Drag background to pan · Drag nodes · Click node to open</span>
+            <span class="muted">Click node to inspect &amp; expand · Double-click to open · Scroll to zoom · Drag to pan</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 1B: LibbyHD High-Rise Building & SME_Taxonomy_Archivist -->
+      <section id="view-highrise" class="center-view" hidden>
+        <div class="hr-wrap">
+          <div class="hr-top">
+            <div class="hr-title-row">
+              <div>
+                <h2>🏢 LibbyHD High-Rise Building</h2>
+                <p class="muted" style="margin:2px 0 0;">Each floor is an ecosystem with Offices, Boardrooms, Conference Rooms &amp; File Cabinets — sorted &amp; tagged by <strong>SME_Taxonomy_Archivist</strong>.</p>
+              </div>
+              <div class="hr-top-btns">
+                <button id="hr-blueprint-toggle" data-libby-id="highrise-blueprint-btn" class="mini-btn">📥 Paste ChatGPT Blueprint</button>
+                <button id="hr-refresh-btn" data-libby-id="highrise-refresh-btn" class="mini-btn">↻ Re-Audit</button>
+              </div>
+            </div>
+
+            <div id="hr-stats-strip" class="hr-stats-strip"></div>
+
+            <!-- Inline Blueprint Importer for Matthew's iPhone ChatGPT High-Rise notes -->
+            <div id="hr-blueprint-box" class="hr-blueprint-box" hidden>
+              <div class="hr-bp-head">
+                <strong>Import Your iPhone ChatGPT High-Rise Spec</strong>
+                <span class="muted">Saves straight into Obsidian <code>00_HOME/HIGHRISE_BLUEPRINT.md</code> so Libby &amp; the Mind Map stay aligned.</span>
+              </div>
+              <textarea id="hr-blueprint-text" rows="5" placeholder="Paste your iPhone ChatGPT high-rise floors, offices, boardrooms, or tagging notes here…"></textarea>
+              <div style="display:flex;gap:8px;justify-content:flex-end;">
+                <button id="hr-blueprint-cancel" class="mini-btn">Cancel</button>
+                <button id="hr-blueprint-save" data-libby-id="highrise-blueprint-save" class="mini-btn primary">Save to Obsidian Vault</button>
+              </div>
+            </div>
+
+            <!-- SME_Taxonomy_Archivist Live Auto-Sort & Tag Tester + Filters -->
+            <div class="hr-controls">
+              <form id="hr-classify-form" class="hr-classify-form">
+                <input id="hr-classify-input" data-libby-id="taxonomy-test-input" type="text" placeholder="Ask SME_Taxonomy_Archivist where to file &amp; tag anything… e.g. “Finnley SSAH approval letter.pdf” or “Rogers call recording”">
+                <button type="submit" data-libby-id="taxonomy-test-btn" class="mini-btn primary">🏷 Auto-Sort &amp; Tag</button>
+              </form>
+              <div class="hr-filter-row">
+                <input id="hr-search-input" data-libby-id="highrise-search" type="search" placeholder="Filter floors, offices, cabinets, notes…">
+                <div class="hr-type-chips">
+                  <button class="hr-chip active" data-stype="all">All Spaces</button>
+                  <button class="hr-chip" data-stype="office">🏢 Offices</button>
+                  <button class="hr-chip" data-stype="boardroom">🏛 Boardrooms</button>
+                  <button class="hr-chip" data-stype="conference">🤝 Conference</button>
+                  <button class="hr-chip" data-stype="cabinet">🗄 File Cabinets</button>
+                </div>
+              </div>
+              <div id="hr-classify-result" class="hr-classify-result" hidden></div>
+            </div>
+          </div>
+
+          <div class="hr-body">
+            <div id="hr-floors-stack" class="hr-floors-stack">
+              <p class="muted">Loading High-Rise floors…</p>
+            </div>
+            <aside id="hr-space-drawer" class="hr-space-drawer" aria-label="Selected High-Rise Space">
+              <div class="empty-state">Select any <strong>Office</strong>, <strong>Boardroom</strong>, <strong>Conference Room</strong>, or <strong>File Cabinet</strong> on any floor to inspect its filed Obsidian notes, Drive records, privacy locks, and Mind Map cluster.</div>
+            </aside>
           </div>
         </div>
       </section>
