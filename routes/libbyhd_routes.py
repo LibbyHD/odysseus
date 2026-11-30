@@ -44,7 +44,12 @@ from services.libby_agent_control import (
 from services.libby_highrise import (
     apply_taxonomy_tags_to_note,
     build_highrise_directory,
+    build_surgical_cluster_audit,
     classify_artifact,
+    get_ingest_status,
+    ingest_all_drive_and_vault,
+    promote_catalog_item,
+    query_master_toc,
     save_highrise_blueprint,
 )
 from services.libby_router import (
@@ -1012,5 +1017,87 @@ def setup_libbyhd_routes() -> APIRouter:
             return save_highrise_blueprint(str(data.get("content") or ""))
         except ValueError as exc:
             raise HTTPException(400, str(exc))
+
+    @router.get("/toc")
+    def libbyhd_front_desk_toc(
+        request: Request,
+        q: str = Query(""),
+        floor_id: str = Query(""),
+        space_id: str = Query(""),
+        source: str = Query("all"),
+        basement: str = Query("all"),
+        ext: str = Query(""),
+        bucket: str = Query(""),
+        limit: int = Query(80, ge=1, le=250),
+        offset: int = Query(0, ge=0),
+    ):
+        _caller(request)
+        db = SessionLocal()
+        try:
+            return query_master_toc(
+                db,
+                q=q,
+                floor_id=floor_id,
+                space_id=space_id,
+                source=source,
+                basement=basement,
+                ext=ext,
+                bucket=bucket,
+                limit=limit,
+                offset=offset,
+            )
+        finally:
+            db.close()
+
+    @router.post("/highrise/ingest")
+    def libbyhd_highrise_ingest(
+        request: Request,
+        vector_sync: bool = Query(False),
+    ):
+        _caller(request)
+        db = SessionLocal()
+        try:
+            return ingest_all_drive_and_vault(db, write_toc_markdown=True, trigger_vector_sync=vector_sync)
+        finally:
+            db.close()
+
+    @router.get("/highrise/ingest/status")
+    def libbyhd_highrise_ingest_status(request: Request):
+        _caller(request)
+        return get_ingest_status()
+
+    @router.get("/highrise/clusters")
+    def libbyhd_highrise_clusters(
+        request: Request,
+        cluster: str = Query(""),
+        mode: str = Query("unique_only"),
+        q: str = Query(""),
+        limit: int = Query(100, ge=1, le=250),
+    ):
+        _caller(request)
+        db = SessionLocal()
+        try:
+            return build_surgical_cluster_audit(db, cluster=cluster, mode=mode, q=q, limit=limit)
+        finally:
+            db.close()
+
+    @router.post("/highrise/promote")
+    async def libbyhd_highrise_promote(request: Request):
+        _caller(request)
+        data = await request.json()
+        db = SessionLocal()
+        try:
+            return promote_catalog_item(
+                db,
+                int(data.get("id") or 0),
+                floor_id=data.get("floor_id"),
+                space_id=data.get("space_id"),
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            db.close()
 
     return router

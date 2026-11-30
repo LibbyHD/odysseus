@@ -615,6 +615,39 @@ class LibbyFeedback(TimestampMixin, Base):
     resolved_by     = Column(Text, nullable=True, default="")
 
 
+class LibbyCatalogItem(TimestampMixin, Base):
+    """Master Table of Contents (TOC) index of EVERY ingested Google Drive file,
+    Google Drive folder, and Obsidian Vault note, classified by SME_Taxonomy_Archivist
+    into High-Rise Floors, Offices, Boardrooms, Conference Rooms, Cabinets & Basement Vault."""
+    __tablename__ = "libby_master_toc"
+
+    id                 = Column(Integer, primary_key=True, autoincrement=True)
+    source             = Column(String(24), nullable=False, index=True)        # drive_file | drive_folder | obsidian_note
+    rel_path           = Column(String(1024), nullable=False, unique=True, index=True)
+    name               = Column(String(512), nullable=False, index=True)
+    parent_dir         = Column(String(512), nullable=False, default="", index=True)
+    top_bucket         = Column(String(160), nullable=False, default="", index=True)
+    ext                = Column(String(32), nullable=False, default="", index=True)
+    size_bytes         = Column(Integer, nullable=False, default=0)
+    modified_at        = Column(String(40), nullable=False, default="")
+    floor_id           = Column(String(16), nullable=False, default="F1", index=True)
+    floor_code         = Column(String(32), nullable=False, default="F1 · LOBBY")
+    space_id           = Column(String(64), nullable=False, default="f1_sorting_desk", index=True)
+    space_type         = Column(String(24), nullable=False, default="office", index=True)
+    space_name         = Column(String(160), nullable=False, default="")
+    room_id            = Column(String(64), nullable=False, default="household_ops", index=True)
+    person_id          = Column(String(32), nullable=False, default="HOUSEHOLD", index=True)
+    tags_json          = Column(Text, nullable=False, default="[]")
+    privacy_flags_json = Column(Text, nullable=False, default="[]")
+    is_basement        = Column(Boolean, nullable=False, default=False, index=True)
+    indexed_at         = Column(DateTime, default=utcnow_naive, index=True)
+
+    __table_args__ = (
+        Index("ix_master_toc_floor_space", "floor_id", "space_id"),
+        Index("ix_master_toc_source_basement", "source", "is_basement"),
+    )
+
+
 class EmailAccount(TimestampMixin, Base):
     """A configured IMAP/SMTP account. Supports multiple accounts per user —
     exactly one row per owner has is_default=True.

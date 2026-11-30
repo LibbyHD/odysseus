@@ -1,8 +1,10 @@
-"""LibbyHD High-Rise Building Spatial Architecture & SME_Taxonomy_Archivist Engine.
+"""LibbyHD High-Rise Building Spatial Architecture, Front Desk Master TOC,
+Full Recursive Google Drive + Obsidian Vault Ingestion, & SME_Taxonomy_Archivist.
 
 Models Matthew Herbert's life operating system as a multi-floor High-Rise Building:
-- Each FLOOR is an ecosystem (Penthouse, Paediatric Care, Advocacy/Benefits,
-  Medical & Caregiver Support, Commercial/Finance, Lobby/Sorting, Basement Vault).
+- Each FLOOR is an ecosystem (Penthouse F6, Paediatric Care F5, Advocacy/Benefits F4,
+  Medical & Caregiver Support F3, Commercial/Finance F2, Lobby/Front Desk/Sorting F1,
+  Basement Raw Vault & Quarantine B1).
 - Each floor contains explicitly typed SPACES:
     * boardroom  — multi-SME synthesis, packet approval, executive advocacy
     * conference — clinic/agency meetings, handoffs, intake coordination
@@ -10,23 +12,32 @@ Models Matthew Herbert's life operating system as a multi-floor High-Rise Buildi
     * cabinet    — primary artifacts, receipts, recordings, locked privacy/quarantine drawers
 
 Powered by `SME_Taxonomy_Archivist` (Sorting, Tagging & High-Rise Filing Archivist):
+- Full recursive ingestion & indexing of EVERY Google Drive file, Drive folder, and
+  Obsidian Vault note into SQLite (`libby_master_toc`) + `00_HOME/MASTER_TOC.md`.
 - Capture first, never delete raw originals.
-- Quarantines `RAW_BACKUP_*` and duplicate `(1)` copies into Basement Vault (B1) so
-  upper floors stay clean and navigable without losing provenance.
-- Enforces SOUL.md privacy walls: `do_not_send` locked drawer, Kellsie medical isolation,
-  and strict Callum (USER-003) vs. Finnley (USER-004) separation.
+- Quarantines `RAW_BACKUP_*`, device backups/clones (`LAPTOP_BACKUP_*`, `MAC_COMPLETE_BACKUPS`,
+  `iCloud_CLONE_*`, `LIBBYRAW_EXT_BACKUP_*`), and duplicate `(1)` copies into Basement Vault (B1)
+  so upper floors stay clean and navigable while every file remains indexed & searchable.
+- Enforces SOUL.md privacy walls: `do_not_send` locked drawer, Kellsie medical/MacBook
+  isolation, and strict Callum (USER-003) vs. Finnley (USER-004) separation.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
+import threading
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.database import LibbyEvent, LibbyTriageItem
+from sqlalchemy import func, or_
+
+from core.database import LibbyCatalogItem, LibbyEvent, LibbyTriageItem, utcnow_naive
 from services.libby_agent_control import list_chat_transcripts
 from services.libby_workspace import (
     build_obsidian_graph,
@@ -65,7 +76,7 @@ HIGHRISE_FLOORS: List[Dict[str, Any]] = [
                 "id": "ph_conference",
                 "type": "conference",
                 "name": "Active Strategy Conference Room",
-                "subtitle": "NOW.md · WAITING ON.md · Active Priorities & Deadlines",
+                "subtitle": "NOW.md · WAITING ON.md · MASTER_TOC.md · Active Priorities",
                 "privacy": "Household command view; keep strategy memos out of third-party packets.",
                 "drill_query": "00_HOME",
                 "open_action": {"type": "open_note", "path": "00_HOME/NOW.md"},
@@ -74,8 +85,8 @@ HIGHRISE_FLOORS: List[Dict[str, Any]] = [
             {
                 "id": "ph_cabinet",
                 "type": "cabinet",
-                "name": "Master Verified Proof Cabinet",
-                "subtitle": "Source-Supported Ledger Records & Cross-Case Primary Proofs",
+                "name": "Master Verified Proof & Index Cabinet",
+                "subtitle": "Source-Supported Ledger Records, 09_SOURCES & Cross-Case Proofs",
                 "privacy": "Only source_supported & approved artifacts; do_not_send auto-stripped.",
                 "drill_query": "09_SOURCES",
                 "open_action": {"type": "open_view", "view": "command", "tab": "packets"},
@@ -206,11 +217,11 @@ HIGHRISE_FLOORS: List[Dict[str, Any]] = [
             {
                 "id": "f3_kellsie_office",
                 "type": "office",
-                "name": "Kellsie Care Relief & Rest Office",
-                "subtitle": "USER-002 · Caregiver Coverage, Protected Rest & Support",
+                "name": "Kellsie Care Relief & Private Suite",
+                "subtitle": "USER-002 · Caregiver Coverage, Protected Rest & Kellsie MacBook Files",
                 "room_id": "kellsie_support",
                 "person_id": "USER-002",
-                "privacy": "STRICT WALL: Kellsie private medical/pregnancy records NEVER leak to ODSP/Rogers.",
+                "privacy": "STRICT WALL: Kellsie private medical/pregnancy/MacBook records NEVER leak to ODSP/Rogers.",
                 "drill_query": "Kellsie",
                 "open_action": {"type": "open_view", "view": "advocate", "mode": "kellsie_relief"},
                 "tags": ["kellsie", "caregiver", "respite", "rest"],
@@ -296,16 +307,26 @@ HIGHRISE_FLOORS: List[Dict[str, Any]] = [
     {
         "id": "F1",
         "code": "F1 · LOBBY",
-        "name": "Lobby, Reception & Taxonomy Sorting Desk",
-        "ecosystem": "SME_Taxonomy_Archivist · Messy Intake Triage · Connectors · Chat Audit",
+        "name": "Lobby, Front Desk Master TOC & Sorting Desk",
+        "ecosystem": "Master Table of Contents · SME_Taxonomy_Archivist · Triage · Directory",
         "accent": "#7fb2e6",
         "sme_ids": ["SME_Taxonomy_Archivist", "SME_Libby"],
         "spaces": [
             {
+                "id": "f1_master_toc",
+                "type": "office",
+                "name": "Front Desk — Master Table of Contents",
+                "subtitle": "Complete Live Index of ALL Google Drive Files, Folders & Obsidian Notes",
+                "privacy": "Upper floors & Basement Vault indexed separately; raw files stay read-only.",
+                "drill_query": "MASTER_TOC",
+                "open_action": {"type": "open_note", "path": "00_HOME/MASTER_TOC.md"},
+                "tags": ["master-toc", "front-desk", "directory", "index"],
+            },
+            {
                 "id": "f1_sorting_desk",
                 "type": "office",
                 "name": "Sorting & Tagging Desk (SME Archivist)",
-                "subtitle": "Auto-Classification · Tag Taxonomy · Duplicate & Clutter Detection",
+                "subtitle": "Auto-Classification · Tag Taxonomy · Uncategorized Drop Queue",
                 "privacy": "Non-destructive filing only — never deletes raw records.",
                 "drill_query": "04_DOMAINS",
                 "open_action": {"type": "open_view", "view": "command", "tab": "witnesses"},
@@ -356,26 +377,26 @@ HIGHRISE_FLOORS: List[Dict[str, Any]] = [
     {
         "id": "B1",
         "code": "B1 · VAULT",
-        "name": "Basement Vault — Raw Archives & Quarantine",
-        "ecosystem": "Immutable Raw Originals, RAW_BACKUP Isolation, Duplicate & Privacy Drawers",
+        "name": "Basement Vault — Raw Archives, Backups & Quarantine",
+        "ecosystem": "Indexed & Searchable Device Backups, RAW_BACKUPs, Duplicates & Privacy Locks",
         "accent": "#9aa4b2",
         "sme_ids": ["SME_Taxonomy_Archivist", "SME_Libby"],
         "spaces": [
             {
                 "id": "b1_raw_cabinet",
                 "type": "cabinet",
-                "name": "Raw Backups & Immutable Originals Vault",
-                "subtitle": "RAW_BACKUP_* Folders Kept Out of Upper-Floor Clutter (Never Deleted)",
-                "privacy": "Read-only archive — preserved verbatim, hidden from default upper-floor views.",
+                "name": "Raw Backups & Device Clones Vault",
+                "subtitle": "RAW_BACKUP_*, Laptop/Mac Backups & iCloud Clones (Indexed, Never Deleted)",
+                "privacy": "Read-only archive — fully indexed & searchable, hidden from default upper-floor clutter.",
                 "drill_query": "RAW_BACKUP",
                 "open_action": {"type": "open_drive", "path": "", "query": "RAW_BACKUP"},
-                "tags": ["raw-backup", "archive", "immutable"],
+                "tags": ["raw-backup", "device-backup", "archive", "immutable"],
             },
             {
                 "id": "b1_dupes_cabinet",
                 "type": "cabinet",
                 "name": "Duplicate Copies Quarantine Drawer",
-                "subtitle": "Detected (1) / (2) Duplicate Notes Flagged by SME_Taxonomy_Archivist",
+                "subtitle": "Detected (1) / (2) Duplicate Files & Notes Flagged by SME_Taxonomy_Archivist",
                 "privacy": "Quarantined from default Mind Map without deleting any file.",
                 "drill_query": "(1)",
                 "open_action": {"type": "open_view", "view": "note"},
@@ -395,14 +416,41 @@ HIGHRISE_FLOORS: List[Dict[str, Any]] = [
     },
 ]
 
-_DUPE_RE = re.compile(r"\(\d+\)(?:\.[^.]+)?$|\bcopy\b|\bduplicate\b", re.I)
+_FLOOR_MAP = {f["id"]: f for f in HIGHRISE_FLOORS}
+_SPACE_MAP = {sp["id"]: (f, sp) for f in HIGHRISE_FLOORS for sp in f["spaces"]}
+
+_DUPE_RE = re.compile(r"\(\d+\)(?:\.[^.]+)?$|\bduplicate\b", re.I)
+_BACKUP_BUCKET_MARKERS = (
+    "raw_backup",
+    "not_source_of_truth",
+    "laptop_backup",
+    "mac_complete_backups",
+    "icloud_clone",
+    "libbyraw_ext_backup",
+    "libbyraw_backup",
+)
 
 _HIGHRISE_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 _HIGHRISE_CACHE_TTL = 20.0
 
+_INGEST_LOCK = threading.Lock()
+_INGEST_STATE: Dict[str, Any] = {
+    "catalog_running": False,
+    "vector_running": False,
+    "last_catalog_at": None,
+    "last_catalog_duration_s": None,
+    "last_catalog_counts": {},
+    "vector_status": "idle",
+    "vector_message": "",
+}
+
 
 def invalidate_highrise_cache() -> None:
     _HIGHRISE_CACHE.clear()
+
+
+def get_ingest_status() -> Dict[str, Any]:
+    return {"ok": True, **_INGEST_STATE}
 
 
 # ---------------------------------------------------------------------------
@@ -415,14 +463,17 @@ def classify_artifact(
     filename: str = "",
     folder: str = "",
     source_status: str = "",
+    rel_path: str = "",
 ) -> Dict[str, Any]:
-    """Classify any text, Obsidian note, Drive file, or messy capture into a
+    """Classify any text, Obsidian note, Drive file/folder, or messy capture into a
     High-Rise Floor, Space (office/boardroom/conference/cabinet), Room, Person,
     canonical tags, and SOUL.md privacy guardrails."""
     raw_label = (filename or "").strip()
     raw_folder = (folder or "").strip()
-    blob = f"{raw_label} {raw_folder} {text or ''}".strip()
+    raw_rel = (rel_path or "").strip()
+    blob = f"{raw_label} {raw_folder} {raw_rel} {text or ''}".strip()
     low = blob.lower()
+    rel_low = f"{raw_folder}/{raw_label} {raw_rel}".lower()
     st_low = (source_status or "").strip().lower()
 
     tags: List[str] = []
@@ -434,14 +485,15 @@ def classify_artifact(
         if clean and clean not in tags:
             tags.append(clean)
 
-    # Privacy & Quarantine Pre-Checks (SOUL.md + Non-Destructive Archival)
+    # Privacy & Basement Quarantine Pre-Checks (SOUL.md + Non-Destructive Archival)
     is_do_not_send = st_low == "do_not_send" or "do_not_send" in low or "do not send" in low or "private strategy" in low
-    is_raw_backup = "raw_backup" in low or "not_source_of_truth" in low
+    is_raw_backup = any(m in rel_low or m in low for m in _BACKUP_BUCKET_MARKERS)
     is_duplicate = bool(_DUPE_RE.search(raw_label))
+    is_kellsie_macbook = "kellsie-macbook" in rel_low or "kellsie_macbook" in rel_low
 
-    mentions_callum = bool(re.search(r"\b(?:callum|baby\s*a)\b", low))
-    mentions_finnley = bool(re.search(r"\b(?:finnley|finley|baby\s*b)\b", low))
-    mentions_kellsie = "kellsie" in low
+    mentions_callum = bool(re.search(r"(?:^|[^a-z0-9])(?:callum|baby[\s_-]*a)(?:[^a-z0-9]|$)", low))
+    mentions_finnley = bool(re.search(r"(?:^|[^a-z0-9])(?:finnley|finley|baby[\s_-]*b)(?:[^a-z0-9]|$)", low))
+    mentions_kellsie = "kellsie" in low or is_kellsie_macbook
     mentions_odsp = any(k in low for k in ("odsp", "mccss", "traverse", "obia", "biaww"))
 
     if is_do_not_send:
@@ -453,6 +505,9 @@ def classify_artifact(
     if mentions_kellsie and mentions_odsp:
         privacy_flags.append("kellsie_odsp_wall")
         reasons.append("Privacy wall: never mix Kellsie medical records into ODSP/third-party packets.")
+    if is_kellsie_macbook:
+        privacy_flags.append("kellsie_private_wall")
+        add_tag("kellsie-macbook")
     if is_duplicate:
         privacy_flags.append("duplicate_copy_quarantine")
         add_tag("duplicate-copy")
@@ -471,10 +526,19 @@ def classify_artifact(
         reasons.append("Quarantined in Basement Vault B1 Locked do_not_send Privacy Drawer.")
     elif is_raw_backup:
         floor_id, space_id, room_id = "B1", "b1_raw_cabinet", "household_ops"
-        reasons.append("Isolated in Basement Vault B1 Raw Backups Vault (non-destructive).")
+        reasons.append("Indexed & archived in Basement Vault B1 Raw Backups & Device Clones Vault (non-destructive).")
     elif is_duplicate:
         floor_id, space_id, room_id = "B1", "b1_dupes_cabinet", "household_ops"
         reasons.append("Flagged as duplicate copy in Basement Vault B1 Duplicate Quarantine Drawer.")
+    elif is_kellsie_macbook:
+        floor_id, space_id, room_id, person_id = "F3", "f3_kellsie_office", "kellsie_support", "USER-002"
+        add_tag("kellsie")
+        add_tag("caregiver-relief")
+        reasons.append("Isolated behind Floor 3 Kellsie Private Suite privacy wall.")
+    elif "master_toc" in low or "table of contents" in low:
+        floor_id, space_id, room_id = "F1", "f1_master_toc", "household_ops"
+        add_tag("master-toc")
+        reasons.append("Filed at Floor 1 Lobby Front Desk Master Table of Contents.")
     elif "chat_transcript" in low:
         floor_id, space_id, room_id = "F1", "f1_transcripts_cabinet", "household_ops"
         add_tag("chat-audit")
@@ -521,7 +585,7 @@ def classify_artifact(
         if "dtc" in low:
             add_tag("dtc")
         reasons.append("Filed on Floor 4 in DTC / SSAH & Accommodations Boardroom.")
-    elif mentions_odsp or raw_folder.upper() == "03_ORGANIZATIONS":
+    elif mentions_odsp or raw_folder.upper() == "03_ORGANIZATIONS" or any(k in low for k in ("system navigation", "caseworker", "advocacy")):
         floor_id, room_id, person_id = "F4", "odsp_mccss", "USER-001"
         if raw_folder.upper() == "03_ORGANIZATIONS" or any(k in low for k in ("letter", "form", "approval", ".pdf", ".docx")):
             space_id = "f4_agencies_cabinet"
@@ -540,10 +604,10 @@ def classify_artifact(
             space_id = "f3_kellsie_office"
         add_tag("kellsie")
         add_tag("caregiver-relief")
-        reasons.append("Filed on Floor 3 in Kellsie Care Relief & Protected Rest Wing.")
-    elif any(k in low for k in ("ostomy", "nswoc", "dental", "dentist", "oh@home", "athome", "mychart", "stoma", "forbes", "matthew")):
+        reasons.append("Filed on Floor 3 in Kellsie Care Relief & Private Suite.")
+    elif any(k in low for k in ("ostomy", "nswoc", "dental", "dentist", "oh@home", "athome", "mychart", "stoma", "forbes", "matthew", "primary care", "hospital", "clinic", "health")):
         floor_id, room_id, person_id = "F3", "matthew_medical", "USER-001"
-        if any(k in low for k in ("mychart", "lab", "report", "record", ".pdf")):
+        if any(k in low for k in ("mychart", "lab", "report", "record", ".pdf", "primary care")):
             space_id = "f3_medical_cabinet"
             add_tag("medical-record")
         else:
@@ -551,16 +615,16 @@ def classify_artifact(
         add_tag("matthew")
         add_tag("medical")
         reasons.append("Filed on Floor 3 in Matthew Medical & OH@Home Wing.")
-    elif any(k in low for k in ("receipt", "parking", "taxi", "uber", "gas", "invoice", "reimburs", "cost", "money", "$")):
+    elif any(k in low for k in ("receipt", "parking", "taxi", "uber", "gas", "invoice", "reimburs", "cost", "money", "quote", "$")):
         floor_id, space_id, room_id = "F2", "f2_finance_office", "finance_receipts"
         add_tag("finance")
         add_tag("cost-burden")
         reasons.append("Filed on Floor 2 in Receipts & Cost/Burden Accounting Office.")
-    elif any(k in low for k in ("foi", "mfippa", "mto", "license", "legal", "ombudsman")):
+    elif any(k in low for k in ("foi", "mfippa", "mto", "license", "legal", "ombudsman", "call with")):
         floor_id, space_id, room_id = "F2", "f2_dispute_conf", "household_ops"
         add_tag("foi-records")
         reasons.append("Filed on Floor 2 in FOI / MFIPPA & Escalation Conference Room.")
-    elif raw_folder.upper() == "11_TRANSCRIPTS":
+    elif raw_folder.upper() == "11_TRANSCRIPTS" or any(k in low for k in (".mp3", ".m4a", ".wav", "transcript")):
         floor_id, space_id, room_id = "F2", "f2_audio_cabinet", "rogers_dispute"
         add_tag("transcript")
         reasons.append("Filed on Floor 2 in Audio Recordings & Transcripts Cabinet.")
@@ -568,13 +632,13 @@ def classify_artifact(
         floor_id, space_id, room_id = "F6", "ph_conference", "household_ops"
         add_tag("command-queue")
         reasons.append("Filed in Penthouse (F6) Active Strategy Conference Room.")
-    elif raw_folder.upper() == "09_SOURCES" or raw_folder.upper() in ("90_INDEXES", "07_TIMELINE"):
+    elif raw_folder.upper() in ("09_SOURCES", "90_INDEXES", "07_TIMELINE"):
         floor_id, space_id, room_id = "F6", "ph_cabinet", "household_ops"
         add_tag("primary-source" if raw_folder.upper() == "09_SOURCES" else "index-timeline")
         reasons.append("Filed in Penthouse (F6) Master Verified Proof & Index Cabinet.")
-    elif raw_folder.upper() in ("02_CASES", "04_DOMAINS", "05_PROJECTS"):
+    elif raw_folder.upper() in ("02_CASES", "04_DOMAINS", "05_PROJECTS") or "libbyhd" in rel_low or "life_workspaces" in rel_low:
         floor_id, space_id, room_id = "F6", "ph_boardroom", "household_ops"
-        add_tag("case-domain")
+        add_tag("libbyhd-workspace")
         reasons.append("Filed in Penthouse (F6) Executive Advocacy Boardroom.")
     elif raw_folder.upper() == "01_PEOPLE":
         floor_id, space_id, room_id = "F1", "f1_people_cabinet", "household_ops"
@@ -609,9 +673,8 @@ def classify_artifact(
     if raw_folder:
         add_tag(raw_folder)
 
-    # Resolve human-friendly floor & space metadata
-    floor_meta = next((f for f in HIGHRISE_FLOORS if f["id"] == floor_id), HIGHRISE_FLOORS[-2])
-    space_meta = next((s for s in floor_meta["spaces"] if s["id"] == space_id), floor_meta["spaces"][0])
+    floor_meta = _FLOOR_MAP.get(floor_id, HIGHRISE_FLOORS[-2])
+    space_meta = _SPACE_MAP.get(space_id, (floor_meta, floor_meta["spaces"][0]))[1]
 
     return {
         "ok": True,
@@ -627,7 +690,478 @@ def classify_artifact(
         "tags": tags,
         "privacy_flags": privacy_flags,
         "privacy_boundary": space_meta["privacy"],
+        "is_basement": floor_meta["id"] == "B1",
         "reason": " ".join(reasons),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Full Recursive Google Drive + Obsidian Vault Ingestion -> SQLite Master TOC
+# ---------------------------------------------------------------------------
+
+def _start_background_vector_sync() -> None:
+    """Kick off non-blocking ChromaDB VectorRAG re-index of personal_docs in a daemon thread."""
+    if _INGEST_STATE.get("vector_running"):
+        return
+
+    def _run():
+        _INGEST_STATE["vector_running"] = True
+        _INGEST_STATE["vector_status"] = "indexing"
+        _INGEST_STATE["vector_message"] = "Syncing Google Drive documents into ChromaDB VectorRAG…"
+        try:
+            from src.personal_docs import PersonalDocsManager
+            from src.rag_vector import get_vector_rag
+
+            vrag = get_vector_rag()
+            if not vrag or not vrag.healthy:
+                _INGEST_STATE["vector_status"] = "skipped"
+                _INGEST_STATE["vector_message"] = "ChromaDB VectorRAG unavailable; SQLite Master TOC is fully indexed."
+                return
+            drive = get_drive_root()
+            target_dir = str(drive.parent) if drive else "data/personal_docs"
+            res = vrag.index_personal_documents(target_dir, force=False)
+            _INGEST_STATE["vector_status"] = "complete"
+            _INGEST_STATE["vector_message"] = f"VectorRAG synced ({res})"
+        except Exception as exc:
+            logger.warning("Background VectorRAG sync note: %s", exc)
+            _INGEST_STATE["vector_status"] = "error"
+            _INGEST_STATE["vector_message"] = str(exc)[:200]
+        finally:
+            _INGEST_STATE["vector_running"] = False
+
+    t = threading.Thread(target=_run, name="libby-drive-vector-sync", daemon=True)
+    t.start()
+
+
+def _write_master_toc_markdown(
+    floor_counts: Counter,
+    space_counts: Counter,
+    bucket_counts: Counter,
+    ext_counts: Counter,
+    summary: Dict[str, Any],
+) -> Optional[str]:
+    """Generate/refresh `00_HOME/MASTER_TOC.md` in Obsidian so Obsidian, the Mind Map,
+    and Libby Chat always have a readable Front Desk Master Table of Contents."""
+    vault = get_knowledge_graph_dir()
+    if not vault:
+        return None
+
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = [
+        "---",
+        "type: master_toc",
+        "highrise_floor: F1",
+        "highrise_space: f1_master_toc",
+        "taxonomy_sme: SME_Taxonomy_Archivist",
+        f"updated_at: {stamp}",
+        "---",
+        "# LibbyHD Front Desk — Master Table of Contents",
+        "",
+        f"> Auto-generated by **SME_Taxonomy_Archivist** on `{stamp}` — **non-destructive full index** of Google Drive (`MyDrive_docs`) + Obsidian Vault (`FAMILYOS_KNOWLEDGE_GRAPH`).",
+        "",
+        "## Live Inventory Summary",
+        f"- **Total Indexed Items:** `{summary['total_items']:,}`",
+        f"- **Google Drive Files:** `{summary['drive_files']:,}`",
+        f"- **Google Drive Folders:** `{summary['drive_folders']:,}`",
+        f"- **Obsidian Vault Notes:** `{summary['obsidian_notes']:,}`",
+        f"- **Upper-Floor Active Items (PH · F6 → F1):** `{summary['upper_floors_count']:,}`",
+        f"- **Basement Vault Items (B1 — Raw Backups, Device Clones, Duplicates & Locked):** `{summary['basement_count']:,}`",
+        "",
+        "## High-Rise Building Directory (PH · F6 → B1 · Vault)",
+        "| Floor | Ecosystem | Spaces (Offices · Boardrooms · Conference · Cabinets) | Indexed Items |",
+        "|---|---|---|---:|",
+    ]
+    for fl in HIGHRISE_FLOORS:
+        sp_names = ", ".join(sp["name"] for sp in fl["spaces"])
+        lines.append(f"| **{fl['code']}** | {fl['name']} | {sp_names} | {floor_counts.get(fl['id'], 0):,} |")
+
+    lines.extend([
+        "",
+        "## Space-by-Space Filing Breakdown",
+        "| Floor | Space | Type | Items | Privacy Boundary |",
+        "|---|---|---|---:|---|",
+    ])
+    for fl in HIGHRISE_FLOORS:
+        for sp in fl["spaces"]:
+            lines.append(
+                f"| {fl['code']} | {sp['name']} | `{sp['type']}` | {space_counts.get(sp['id'], 0):,} | {sp['privacy']} |"
+            )
+
+    if bucket_counts:
+        lines.extend([
+            "",
+            "## Google Drive Top-Level Buckets Ingested",
+            "| Drive Bucket | Files & Folders | Destination |",
+            "|---|---:|---|",
+        ])
+        for bname, cnt in bucket_counts.most_common(30):
+            cls = classify_artifact("", filename=bname, folder=bname, rel_path=bname)
+            lines.append(f"| `{bname}` | {cnt:,} | {cls['floor_code']} · {cls['space_name']} |")
+
+    if ext_counts:
+        lines.extend([
+            "",
+            "## File Types Indexed",
+            ", ".join(f"`{ext}` ({cnt:,})" for ext, cnt in ext_counts.most_common(15)),
+            "",
+        ])
+
+    try:
+        saved = save_vault_note("00_HOME/MASTER_TOC.md", "\n".join(lines))
+        return saved["path"]
+    except Exception as exc:
+        logger.warning("Could not write 00_HOME/MASTER_TOC.md: %s", exc)
+        return None
+
+
+def ingest_all_drive_and_vault(
+    db,
+    *,
+    write_toc_markdown: bool = True,
+    trigger_vector_sync: bool = False,
+) -> Dict[str, Any]:
+    """Recursively ingest & index EVERY Google Drive file, Drive folder, and Obsidian Vault note
+    into `libby_master_toc` (SQLite) using SME_Taxonomy_Archivist classification."""
+    with _INGEST_LOCK:
+        t0 = time.monotonic()
+        _INGEST_STATE["catalog_running"] = True
+        try:
+            rows: List[Dict[str, Any]] = []
+            seen_paths = set()
+            now_dt = utcnow_naive()
+
+            floor_counts: Counter = Counter()
+            space_counts: Counter = Counter()
+            bucket_counts: Counter = Counter()
+            ext_counts: Counter = Counter()
+            counts = {
+                "drive_files": 0,
+                "drive_folders": 0,
+                "obsidian_notes": 0,
+                "upper_floors_count": 0,
+                "basement_count": 0,
+                "duplicate_count": 0,
+                "raw_backup_count": 0,
+                "total_items": 0,
+            }
+
+            def _add_row(
+                *,
+                source: str,
+                rel_path: str,
+                name: str,
+                parent_dir: str,
+                top_bucket: str,
+                ext: str,
+                size_bytes: int,
+                modified_at: str,
+                cls: Dict[str, Any],
+            ):
+                key = f"{source}:{rel_path}"
+                if key in seen_paths:
+                    return
+                seen_paths.add(key)
+                is_b = bool(cls["is_basement"])
+                floor_counts[cls["floor_id"]] += 1
+                space_counts[cls["space_id"]] += 1
+                if is_b:
+                    counts["basement_count"] += 1
+                else:
+                    counts["upper_floors_count"] += 1
+                if "duplicate_copy_quarantine" in cls["privacy_flags"]:
+                    counts["duplicate_count"] += 1
+                if "raw_backup_quarantine" in cls["privacy_flags"]:
+                    counts["raw_backup_count"] += 1
+                rows.append({
+                    "source": source,
+                    "rel_path": key,
+                    "name": name[:510],
+                    "parent_dir": parent_dir[:510],
+                    "top_bucket": top_bucket[:158],
+                    "ext": ext[:30],
+                    "size_bytes": int(size_bytes or 0),
+                    "modified_at": modified_at[:38],
+                    "floor_id": cls["floor_id"],
+                    "floor_code": cls["floor_code"],
+                    "space_id": cls["space_id"],
+                    "space_type": cls["space_type"],
+                    "space_name": cls["space_name"][:158],
+                    "room_id": cls["room_id"],
+                    "person_id": cls["person_id"],
+                    "tags_json": json.dumps(cls["tags"], ensure_ascii=False),
+                    "privacy_flags_json": json.dumps(cls["privacy_flags"], ensure_ascii=False),
+                    "is_basement": is_b,
+                    "indexed_at": now_dt,
+                })
+
+            # 1. Ingest ALL Obsidian Vault notes
+            vault = get_knowledge_graph_dir()
+            if vault and vault.exists():
+                og = build_obsidian_graph()
+                for n in (og.get("nodes") or []):
+                    rel = n["id"]
+                    folder = n["folder"]
+                    p = vault / rel
+                    sz = 0
+                    mtime = ""
+                    try:
+                        st = p.stat()
+                        sz = st.st_size
+                        mtime = datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")
+                    except Exception:
+                        pass
+                    cls = classify_artifact("", filename=n["label"], folder=folder, rel_path=rel)
+                    _add_row(
+                        source="obsidian_note",
+                        rel_path=rel,
+                        name=n["label"],
+                        parent_dir=folder,
+                        top_bucket=folder,
+                        ext=".md",
+                        size_bytes=sz,
+                        modified_at=mtime,
+                        cls=cls,
+                    )
+                    counts["obsidian_notes"] += 1
+                    ext_counts[".md"] += 1
+
+            # 2. Recursively ingest EVERY Google Drive folder & file (excluding hidden & Obsidian vault)
+            drive_root = get_drive_root()
+            if drive_root and drive_root.exists():
+                for p in drive_root.rglob("*"):
+                    try:
+                        rel_obj = p.relative_to(drive_root)
+                    except Exception:
+                        continue
+                    parts = rel_obj.parts
+                    if not parts:
+                        continue
+                    if any(part.startswith(".") for part in parts):
+                        continue
+                    if parts[0] == "FAMILYOS_KNOWLEDGE_GRAPH":
+                        continue
+
+                    rel = rel_obj.as_posix()
+                    top_bucket = parts[0]
+                    parent_dir = rel_obj.parent.as_posix() if str(rel_obj.parent) != "." else ""
+                    is_dir = p.is_dir()
+                    sz = 0
+                    mtime = ""
+                    try:
+                        st = p.stat()
+                        sz = 0 if is_dir else st.st_size
+                        mtime = datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")
+                    except Exception:
+                        pass
+
+                    cls = classify_artifact("", filename=p.name, folder=top_bucket, rel_path=rel)
+                    bucket_counts[top_bucket] += 1
+                    if is_dir:
+                        _add_row(
+                            source="drive_folder",
+                            rel_path=rel,
+                            name=p.name,
+                            parent_dir=parent_dir,
+                            top_bucket=top_bucket,
+                            ext="folder",
+                            size_bytes=0,
+                            modified_at=mtime,
+                            cls=cls,
+                        )
+                        counts["drive_folders"] += 1
+                    else:
+                        ext = p.suffix.lower() or "(none)"
+                        ext_counts[ext] += 1
+                        _add_row(
+                            source="drive_file",
+                            rel_path=rel,
+                            name=p.name,
+                            parent_dir=parent_dir,
+                            top_bucket=top_bucket,
+                            ext=ext,
+                            size_bytes=sz,
+                            modified_at=mtime,
+                            cls=cls,
+                        )
+                        counts["drive_files"] += 1
+
+            counts["total_items"] = len(rows)
+
+            # Fast atomic replace in SQLite
+            db.query(LibbyCatalogItem).delete(synchronize_session=False)
+            if rows:
+                batch_size = 1000
+                for i in range(0, len(rows), batch_size):
+                    db.bulk_insert_mappings(LibbyCatalogItem, rows[i : i + batch_size])
+            db.commit()
+
+            toc_md_path = None
+            if write_toc_markdown:
+                toc_md_path = _write_master_toc_markdown(floor_counts, space_counts, bucket_counts, ext_counts, counts)
+
+            elapsed = round(time.monotonic() - t0, 2)
+            _INGEST_STATE["last_catalog_at"] = datetime.now().isoformat(timespec="seconds")
+            _INGEST_STATE["last_catalog_duration_s"] = elapsed
+            _INGEST_STATE["last_catalog_counts"] = counts
+            invalidate_highrise_cache()
+
+            if trigger_vector_sync:
+                _start_background_vector_sync()
+
+            return {
+                "ok": True,
+                "elapsed_seconds": elapsed,
+                "toc_markdown_path": toc_md_path,
+                "counts": counts,
+                "floors": dict(floor_counts),
+                "top_buckets": [{"name": k, "count": v} for k, v in bucket_counts.most_common(25)],
+                "extensions": [{"ext": k, "count": v} for k, v in ext_counts.most_common(15)],
+                "vector_sync_started": bool(trigger_vector_sync),
+            }
+        finally:
+            _INGEST_STATE["catalog_running"] = False
+
+
+def ensure_catalog_ingested(db) -> int:
+    """Auto-ingest once on first access if `libby_master_toc` is empty."""
+    existing = db.query(func.count(LibbyCatalogItem.id)).scalar() or 0
+    if existing == 0:
+        ingest_all_drive_and_vault(db, write_toc_markdown=True, trigger_vector_sync=False)
+        existing = db.query(func.count(LibbyCatalogItem.id)).scalar() or 0
+    return int(existing)
+
+
+def _strip_source_prefix(key: str, source: str) -> str:
+    pref = f"{source}:"
+    return key[len(pref) :] if key.startswith(pref) else key
+
+
+# ---------------------------------------------------------------------------
+# Front Desk Master TOC Query (Fast Indexed Search + Filtering + Pagination)
+# ---------------------------------------------------------------------------
+
+def query_master_toc(
+    db,
+    *,
+    q: str = "",
+    floor_id: str = "",
+    space_id: str = "",
+    source: str = "all",
+    basement: str = "all",
+    ext: str = "",
+    bucket: str = "",
+    limit: int = 80,
+    offset: int = 0,
+) -> Dict[str, Any]:
+    """Query the Front Desk Master Table of Contents across ALL ingested Google Drive
+    files, Drive folders, and Obsidian notes in milliseconds."""
+    ensure_catalog_ingested(db)
+
+    # Global summary counts (fast indexed GROUP BY)
+    src_rows = db.query(LibbyCatalogItem.source, func.count(LibbyCatalogItem.id)).group_by(LibbyCatalogItem.source).all()
+    src_map = {s: c for s, c in src_rows}
+    base_rows = db.query(LibbyCatalogItem.is_basement, func.count(LibbyCatalogItem.id)).group_by(LibbyCatalogItem.is_basement).all()
+    base_map = {bool(b): c for b, c in base_rows}
+    fl_rows = db.query(LibbyCatalogItem.floor_id, func.count(LibbyCatalogItem.id)).group_by(LibbyCatalogItem.floor_id).all()
+    fl_map = {f: c for f, c in fl_rows}
+    bkt_rows = (
+        db.query(LibbyCatalogItem.top_bucket, func.count(LibbyCatalogItem.id))
+        .filter(LibbyCatalogItem.source.in_(["drive_file", "drive_folder"]))
+        .group_by(LibbyCatalogItem.top_bucket)
+        .order_by(func.count(LibbyCatalogItem.id).desc())
+        .limit(20)
+        .all()
+    )
+
+    qry = db.query(LibbyCatalogItem)
+    term = (q or "").strip()
+    if term:
+        like = f"%{term}%"
+        qry = qry.filter(or_(
+            LibbyCatalogItem.name.ilike(like),
+            LibbyCatalogItem.rel_path.ilike(like),
+            LibbyCatalogItem.parent_dir.ilike(like),
+            LibbyCatalogItem.top_bucket.ilike(like),
+            LibbyCatalogItem.tags_json.ilike(like),
+            LibbyCatalogItem.space_name.ilike(like),
+        ))
+    if floor_id and floor_id.upper() != "ALL":
+        qry = qry.filter(LibbyCatalogItem.floor_id == floor_id.upper())
+    if space_id:
+        qry = qry.filter(LibbyCatalogItem.space_id == space_id)
+    if source and source != "all":
+        qry = qry.filter(LibbyCatalogItem.source == source)
+    if basement == "only":
+        qry = qry.filter(LibbyCatalogItem.is_basement == True)
+    elif basement == "exclude":
+        qry = qry.filter(LibbyCatalogItem.is_basement == False)
+    if ext:
+        qry = qry.filter(LibbyCatalogItem.ext == ext.lower())
+    if bucket:
+        qry = qry.filter(LibbyCatalogItem.top_bucket == bucket)
+
+    filtered_total = qry.count()
+    items_orm = (
+        qry.order_by(LibbyCatalogItem.is_basement.asc(), LibbyCatalogItem.floor_id.desc(), LibbyCatalogItem.name.asc())
+        .offset(max(0, offset))
+        .limit(min(max(1, limit), 250))
+        .all()
+    )
+
+    items = []
+    for it in items_orm:
+        clean_path = _strip_source_prefix(it.rel_path, it.source)
+        try:
+            tags = json.loads(it.tags_json or "[]")
+        except Exception:
+            tags = []
+        try:
+            pflags = json.loads(it.privacy_flags_json or "[]")
+        except Exception:
+            pflags = []
+        items.append({
+            "id": it.id,
+            "source": it.source,
+            "path": clean_path,
+            "name": it.name,
+            "parent_dir": it.parent_dir,
+            "top_bucket": it.top_bucket,
+            "ext": it.ext,
+            "size_bytes": it.size_bytes,
+            "modified_at": it.modified_at,
+            "floor_id": it.floor_id,
+            "floor_code": it.floor_code,
+            "space_id": it.space_id,
+            "space_type": it.space_type,
+            "space_name": it.space_name,
+            "room_id": it.room_id,
+            "person_id": it.person_id,
+            "tags": tags,
+            "privacy_flags": pflags,
+            "is_basement": bool(it.is_basement),
+        })
+
+    return {
+        "ok": True,
+        "summary": {
+            "total_items": sum(src_map.values()),
+            "drive_files": src_map.get("drive_file", 0),
+            "drive_folders": src_map.get("drive_folder", 0),
+            "obsidian_notes": src_map.get("obsidian_note", 0),
+            "upper_floors_count": base_map.get(False, 0),
+            "basement_count": base_map.get(True, 0),
+            "filtered_total": filtered_total,
+            "toc_markdown_path": "00_HOME/MASTER_TOC.md",
+        },
+        "floors": [
+            {"id": fl["id"], "code": fl["code"], "name": fl["name"], "accent": fl["accent"], "count": fl_map.get(fl["id"], 0)}
+            for fl in HIGHRISE_FLOORS
+        ],
+        "top_buckets": [{"name": b, "count": c} for b, c in bkt_rows],
+        "ingest": get_ingest_status(),
+        "items": items,
+        "limit": limit,
+        "offset": offset,
     }
 
 
@@ -636,22 +1170,22 @@ def classify_artifact(
 # ---------------------------------------------------------------------------
 
 def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
-    """Build the complete High-Rise Building state populated with REAL Obsidian notes,
-    Drive hubs, Event Ledger entries, Triage items, and Chat Audit logs."""
+    """Build the complete High-Rise Building state populated with ALL ingested Google Drive
+    files & folders, Obsidian notes, Event Ledger entries, Triage items, and Chat Audit logs."""
+    ensure_catalog_ingested(db)
+
     ckey = f"hr:{owner or 'anon'}:{get_knowledge_graph_dir()}:{get_drive_root()}"
     cached = _HIGHRISE_CACHE.get(ckey)
     if cached and (time.monotonic() - cached[0]) < _HIGHRISE_CACHE_TTL:
         return cached[1]
 
-    og = build_obsidian_graph()
-    all_notes = og.get("nodes") or []
-
-    # Prepare mutable per-space item buckets
     space_items: Dict[str, Dict[str, Any]] = {}
     for fl in HIGHRISE_FLOORS:
         for sp in fl["spaces"]:
             space_items[sp["id"]] = {
                 "note_count": 0,
+                "drive_file_count": 0,
+                "drive_folder_count": 0,
                 "drive_count": 0,
                 "event_count": 0,
                 "triage_count": 0,
@@ -660,81 +1194,114 @@ def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
                 "events": [],
             }
 
+    # 1. Exact SQLite counts per (space_id, source) across ALL ~9,600+ ingested items!
+    grp = (
+        db.query(LibbyCatalogItem.space_id, LibbyCatalogItem.source, func.count(LibbyCatalogItem.id))
+        .group_by(LibbyCatalogItem.space_id, LibbyCatalogItem.source)
+        .all()
+    )
+    total_notes = 0
+    total_drive_files = 0
+    total_drive_folders = 0
+    for sid, src, cnt in grp:
+        b = space_items.get(sid)
+        if src == "obsidian_note":
+            total_notes += cnt
+            if b:
+                b["note_count"] += cnt
+        elif src == "drive_file":
+            total_drive_files += cnt
+            if b:
+                b["drive_file_count"] += cnt
+                b["drive_count"] += cnt
+        elif src == "drive_folder":
+            total_drive_folders += cnt
+            if b:
+                b["drive_folder_count"] += cnt
+                b["drive_count"] += cnt
+
+    # Populate sample Obsidian notes & Drive files/folders per space (fast indexed lookup)
+    for sid, b in space_items.items():
+        if b["note_count"] > 0:
+            n_rows = (
+                db.query(LibbyCatalogItem)
+                .filter(LibbyCatalogItem.space_id == sid, LibbyCatalogItem.source == "obsidian_note")
+                .order_by(LibbyCatalogItem.name.asc())
+                .limit(12)
+                .all()
+            )
+            for row in n_rows:
+                b["notes"].append({
+                    "path": _strip_source_prefix(row.rel_path, "obsidian_note"),
+                    "title": row.name,
+                    "folder": row.parent_dir,
+                    "degree": 0,
+                    "tags": json.loads(row.tags_json or "[]")[:5],
+                    "privacy_flags": json.loads(row.privacy_flags_json or "[]"),
+                })
+        if b["drive_count"] > 0:
+            d_rows = (
+                db.query(LibbyCatalogItem)
+                .filter(
+                    LibbyCatalogItem.space_id == sid,
+                    LibbyCatalogItem.source.in_(["drive_file", "drive_folder"]),
+                )
+                .order_by(LibbyCatalogItem.source.desc(), LibbyCatalogItem.name.asc())
+                .limit(14)
+                .all()
+            )
+            for row in d_rows:
+                b["drive_items"].append({
+                    "name": row.name,
+                    "path": _strip_source_prefix(row.rel_path, row.source),
+                    "type": "dir" if row.source == "drive_folder" else "file",
+                    "ext": row.ext,
+                    "top_bucket": row.top_bucket,
+                    "tags": json.loads(row.tags_json or "[]")[:4],
+                })
+
+    # Front Desk Master TOC reflects the total catalog count!
+    space_items["f1_master_toc"]["drive_count"] = total_drive_files + total_drive_folders
+    space_items["f1_master_toc"]["note_count"] = max(space_items["f1_master_toc"]["note_count"], total_notes)
+
+    dupes_cnt = db.query(func.count(LibbyCatalogItem.id)).filter(LibbyCatalogItem.space_id == "b1_dupes_cabinet").scalar() or 0
+    raw_b_cnt = db.query(func.count(LibbyCatalogItem.id)).filter(LibbyCatalogItem.space_id == "b1_raw_cabinet").scalar() or 0
+    needs_rev = (
+        db.query(func.count(LibbyCatalogItem.id))
+        .filter(LibbyCatalogItem.space_id == "f1_sorting_desk", LibbyCatalogItem.source == "obsidian_note")
+        .scalar()
+        or 0
+    )
+    basement_total = db.query(func.count(LibbyCatalogItem.id)).filter(LibbyCatalogItem.is_basement == True).scalar() or 0
+
     stats = {
-        "total_notes": len(all_notes),
-        "cleanly_filed_notes": 0,
-        "needs_review_notes": 0,
-        "duplicate_notes_quarantined": 0,
-        "raw_backup_dirs_quarantined": 0,
+        "total_notes": total_notes,
+        "total_drive_files": total_drive_files,
+        "total_drive_folders": total_drive_folders,
+        "total_indexed": total_notes + total_drive_files + total_drive_folders,
+        "cleanly_filed_notes": max(0, total_notes - needs_rev - dupes_cnt),
+        "needs_review_notes": needs_rev,
+        "duplicate_notes_quarantined": dupes_cnt,
+        "raw_backup_items_quarantined": raw_b_cnt,
+        "raw_backup_dirs_quarantined": (
+            db.query(func.count(LibbyCatalogItem.id))
+            .filter(LibbyCatalogItem.space_id == "b1_raw_cabinet", LibbyCatalogItem.source == "drive_folder")
+            .scalar()
+            or 0
+        ),
+        "basement_total": basement_total,
         "do_not_send_shielded": 0,
         "chat_transcript_files": 0,
         "ledger_events": 0,
         "pending_triage": 0,
     }
 
-    # 1. Classify every real Obsidian note into its Floor -> Space
-    for n in all_notes:
-        cls = classify_artifact("", filename=n["label"], folder=n["folder"])
-        sid = cls["space_id"]
-        bucket = space_items.get(sid)
-        if not bucket:
-            continue
-        bucket["note_count"] += 1
-        if len(bucket["notes"]) < 14:
-            bucket["notes"].append({
-                "path": n["id"],
-                "title": n["label"],
-                "folder": n["folder"],
-                "degree": n.get("degree", 0),
-                "tags": cls["tags"][:5],
-                "privacy_flags": cls["privacy_flags"],
-            })
-        if "duplicate_copy_quarantine" in cls["privacy_flags"]:
-            stats["duplicate_notes_quarantined"] += 1
-        elif "needs-review" in cls["tags"]:
-            stats["needs_review_notes"] += 1
-        else:
-            stats["cleanly_filed_notes"] += 1
-
-    # 2. Classify top-level Google Drive folders & key files into High-Rise Cabinets/Offices
-    drive_root = get_drive_root()
-    if drive_root and drive_root.exists():
-        try:
-            for entry in sorted(drive_root.iterdir(), key=lambda x: x.name.lower()):
-                if entry.name.startswith(".") or entry.name == "FAMILYOS_KNOWLEDGE_GRAPH":
-                    continue
-                cls = classify_artifact("", filename=entry.name, folder=entry.name if entry.is_dir() else "")
-                if "raw_backup_quarantine" in cls["privacy_flags"]:
-                    stats["raw_backup_dirs_quarantined"] += 1
-                bucket = space_items.get(cls["space_id"])
-                if bucket:
-                    bucket["drive_count"] += 1
-                    if len(bucket["drive_items"]) < 10:
-                        bucket["drive_items"].append({
-                            "name": entry.name,
-                            "path": entry.name,
-                            "type": "dir" if entry.is_dir() else "file",
-                            "tags": cls["tags"][:4],
-                        })
-        except Exception as exc:
-            logger.debug("High-Rise Drive scan skipped: %s", exc)
-
-    # 3. Chat audit transcripts -> Floor 1 Chat Audit Cabinet
+    # 2. Chat audit transcripts -> Floor 1 Chat Audit Cabinet
     tx = list_chat_transcripts()
     tx_files = tx.get("files") or []
     stats["chat_transcript_files"] = len(tx_files)
-    if tx_files:
-        b_tx = space_items["f1_transcripts_cabinet"]
-        b_tx["drive_count"] += len(tx_files)
-        for tf in tx_files[:8]:
-            b_tx["drive_items"].append({
-                "name": tf["name"],
-                "path": f"LibbyHD/chat_transcripts/{tf['name']}",
-                "type": "file",
-                "tags": ["chat-audit", "auto-logged"],
-            })
 
-    # 4. Event Ledger records -> Floors + Locked do_not_send Drawer
+    # 3. Event Ledger records -> Floors + Locked do_not_send Drawer
     ev_q = db.query(LibbyEvent).filter(LibbyEvent.is_active == True)
     if owner:
         ev_q = ev_q.filter(LibbyEvent.owner == owner)
@@ -758,11 +1325,10 @@ def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
                     "summary": (ev.summary or "")[:140],
                     "source_status": ev.source_status,
                 })
-        # Also mirror source_supported verified records into Penthouse Proof Cabinet count
         if ev.source_status == "source_supported":
             space_items["ph_cabinet"]["event_count"] += 1
 
-    # 5. Pending Triage items -> Floor 1 Intake Reception
+    # 4. Pending Triage items -> Floor 1 Intake Reception
     tr_q = db.query(LibbyTriageItem).filter(LibbyTriageItem.status == "pending")
     if owner:
         tr_q = tr_q.filter(LibbyTriageItem.owner == owner)
@@ -770,13 +1336,11 @@ def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
     stats["pending_triage"] = pending_triage
     space_items["f1_triage_conf"]["triage_count"] = pending_triage
 
-    # 6. Check if Matthew's iPhone ChatGPT High-Rise Blueprint note exists yet
+    # 5. Check for Blueprint & Master TOC notes in Obsidian
     vault = get_knowledge_graph_dir()
-    blueprint_path = None
-    if vault and (vault / "00_HOME" / "HIGHRISE_BLUEPRINT.md").exists():
-        blueprint_path = "00_HOME/HIGHRISE_BLUEPRINT.md"
+    blueprint_path = "00_HOME/HIGHRISE_BLUEPRINT.md" if (vault and (vault / "00_HOME" / "HIGHRISE_BLUEPRINT.md").exists()) else None
+    toc_md_path = "00_HOME/MASTER_TOC.md" if (vault and (vault / "00_HOME" / "MASTER_TOC.md").exists()) else None
 
-    # Assemble response floors
     floors_out: List[Dict[str, Any]] = []
     for fl in HIGHRISE_FLOORS:
         spaces_out = []
@@ -784,12 +1348,15 @@ def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
         for sp in fl["spaces"]:
             b = space_items[sp["id"]]
             total_items = b["note_count"] + b["drive_count"] + b["event_count"] + b["triage_count"]
-            floor_total += total_items
+            if sp["id"] != "f1_master_toc":
+                floor_total += total_items
             spaces_out.append({
                 **sp,
                 "counts": {
                     "notes": b["note_count"],
                     "drive": b["drive_count"],
+                    "drive_files": b["drive_file_count"],
+                    "drive_folders": b["drive_folder_count"],
                     "events": b["event_count"],
                     "triage": b["triage_count"],
                     "total": total_items,
@@ -817,6 +1384,8 @@ def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
             "status": "active",
         },
         "blueprint_path": blueprint_path,
+        "toc_markdown_path": toc_md_path,
+        "ingest": get_ingest_status(),
         "stats": stats,
         "floors": floors_out,
     }
@@ -837,6 +1406,7 @@ def apply_taxonomy_tags_to_note(rel_path: str) -> Dict[str, Any]:
         note["body"][:2000],
         filename=note["title"],
         folder=note["folder"],
+        rel_path=note["path"],
     )
 
     raw = note["raw"]
@@ -847,7 +1417,6 @@ def apply_taxonomy_tags_to_note(rel_path: str) -> Dict[str, Any]:
         end_idx = raw.index("\n---\n", 4)
         fm_block = raw[4:end_idx]
         body_part = raw[end_idx + 5 :]
-        # Strip any prior highrise_* lines so we replace cleanly without duplicating
         kept_lines = [
             ln for ln in fm_block.splitlines()
             if not ln.startswith(("highrise_floor:", "highrise_space:", "taxonomy_sme:", "taxonomy_tagged_at:", "taxonomy_tags:"))
@@ -903,3 +1472,287 @@ def save_highrise_blueprint(markdown_text: str) -> Dict[str, Any]:
     saved = save_vault_note("00_HOME/HIGHRISE_BLUEPRINT.md", content)
     invalidate_highrise_cache()
     return {"ok": True, "path": saved["path"], "word_count": saved["word_count"]}
+
+
+# ---------------------------------------------------------------------------
+# Surgical Pre-Existing Cluster Audit & USB-Stick Deduplication Engine
+# ---------------------------------------------------------------------------
+
+_CLUSTER_AUDIT_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_CLUSTER_AUDIT_TTL = 45.0
+
+
+def _sha256_file_fast(path: Path) -> Optional[str]:
+    try:
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(262144), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except Exception:
+        return None
+
+
+def _compute_drive_dedup_snapshot(db) -> Dict[str, Any]:
+    """Fast exact content-fingerprint analysis across ALL ingested Google Drive files:
+    groups by size_bytes first and only SHA-256 hashes same-size candidates."""
+    ensure_catalog_ingested(db)
+    drive_root = get_drive_root()
+    ckey = f"dedup:{drive_root}"
+    cached = _CLUSTER_AUDIT_CACHE.get(ckey)
+    if cached and (time.monotonic() - cached[0]) < _CLUSTER_AUDIT_TTL:
+        return cached[1]
+
+    rows = (
+        db.query(LibbyCatalogItem)
+        .filter(LibbyCatalogItem.source == "drive_file")
+        .all()
+    )
+
+    by_size: Dict[int, List[LibbyCatalogItem]] = {}
+    for r in rows:
+        by_size.setdefault(int(r.size_bytes or 0), []).append(r)
+
+    # Map every row.id -> exact content key ("sz:<size>:<id>" if unique size, else "sha256:<hex>")
+    content_key: Dict[int, str] = {}
+    groups: Dict[str, List[LibbyCatalogItem]] = {}
+
+    for sz, items in by_size.items():
+        if len(items) == 1 or sz == 0:
+            for it in items:
+                k = f"unique:{sz}:{it.id}"
+                content_key[it.id] = k
+                groups[k] = [it]
+        else:
+            for it in items:
+                clean_p = _strip_source_prefix(it.rel_path, "drive_file")
+                digest = _sha256_file_fast(drive_root / clean_p) if drive_root else None
+                k = f"sha256:{digest}" if digest else f"unique:{sz}:{it.id}"
+                content_key[it.id] = k
+                groups.setdefault(k, []).append(it)
+
+    # Compute raw vs deduplicated USB totals and per-cluster surgical metrics
+    raw_bytes = sum(int(r.size_bytes or 0) for r in rows)
+    unique_bytes = 0
+    duplicate_files = 0
+    duplicate_bytes = 0
+    for k, members in groups.items():
+        sz = int(members[0].size_bytes or 0)
+        unique_bytes += sz
+        if len(members) > 1:
+            duplicate_files += len(members) - 1
+            duplicate_bytes += sz * (len(members) - 1)
+
+    clusters_map: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        b = r.top_bucket or "(root)"
+        c = clusters_map.setdefault(b, {
+            "name": b,
+            "is_basement": bool(r.is_basement),
+            "total_files": 0,
+            "raw_bytes": 0,
+            "unique_only_files": 0,
+            "unique_only_bytes": 0,
+            "duplicate_files": 0,
+            "duplicate_bytes": 0,
+            "already_upper_floor": 0,
+            "promoted_count": 0,
+        })
+        sz = int(r.size_bytes or 0)
+        c["total_files"] += 1
+        c["raw_bytes"] += sz
+        if not r.is_basement:
+            c["already_upper_floor"] += 1
+        if "usb-canonical" in (r.tags_json or ""):
+            c["promoted_count"] += 1
+
+        members = groups.get(content_key[r.id], [r])
+        other_clusters = {m.top_bucket for m in members if m.id != r.id}
+        has_upper_twin = any((not m.is_basement) and m.id != r.id for m in members)
+        if len(members) == 1:
+            c["unique_only_files"] += 1
+            c["unique_only_bytes"] += sz
+        else:
+            # Count as redundant if duplicated inside this cluster or already present on an upper floor
+            if has_upper_twin or (len(other_clusters) > 0) or (members[0].id != r.id):
+                c["duplicate_files"] += 1
+                c["duplicate_bytes"] += sz
+            else:
+                c["unique_only_files"] += 1
+                c["unique_only_bytes"] += sz
+
+    clusters = sorted(clusters_map.values(), key=lambda x: (-x["raw_bytes"], -x["total_files"]))
+    for c in clusters:
+        c["raw_mb"] = round(c["raw_bytes"] / (1024 * 1024), 2)
+        c["unique_only_mb"] = round(c["unique_only_bytes"] / (1024 * 1024), 2)
+        c["duplicate_mb"] = round(c["duplicate_bytes"] / (1024 * 1024), 2)
+
+    snap = {
+        "rows": rows,
+        "content_key": content_key,
+        "groups": groups,
+        "summary": {
+            "total_drive_files": len(rows),
+            "unique_content_files": len(groups),
+            "duplicate_files": duplicate_files,
+            "raw_bytes": raw_bytes,
+            "raw_mb": round(raw_bytes / (1024 * 1024), 1),
+            "unique_usb_bytes": unique_bytes,
+            "unique_usb_mb": round(unique_bytes / (1024 * 1024), 1),
+            "saved_bytes": duplicate_bytes,
+            "saved_mb": round(duplicate_bytes / (1024 * 1024), 1),
+            "compression_pct": round((duplicate_bytes / raw_bytes) * 100.0, 1) if raw_bytes > 0 else 0.0,
+        },
+        "clusters": clusters,
+    }
+    _CLUSTER_AUDIT_CACHE[ckey] = (time.monotonic(), snap)
+    return snap
+
+
+def build_surgical_cluster_audit(
+    db,
+    *,
+    cluster: str = "",
+    mode: str = "unique_only",
+    q: str = "",
+    limit: int = 100,
+) -> Dict[str, Any]:
+    """Return per-cluster surgical inspection data so Matthew can review unique documents
+    hiding inside pre-existing backup clusters, condense noise, and promote gems to upper floors."""
+    snap = _compute_drive_dedup_snapshot(db)
+    rows: List[LibbyCatalogItem] = snap["rows"]
+    content_key: Dict[int, str] = snap["content_key"]
+    groups: Dict[str, List[LibbyCatalogItem]] = snap["groups"]
+
+    target_cluster = (cluster or "").strip()
+    term = (q or "").strip().lower()
+
+    # Default to the largest Basement/backup cluster if none picked so Matthew sees actionable items right away
+    if not target_cluster and snap["clusters"]:
+        b_clust = next((c for c in snap["clusters"] if c["is_basement"] and c["unique_only_files"] > 0), snap["clusters"][0])
+        target_cluster = b_clust["name"]
+
+    inspected: List[Dict[str, Any]] = []
+    for r in rows:
+        if target_cluster and target_cluster != "ALL" and (r.top_bucket or "(root)") != target_cluster:
+            continue
+        clean_p = _strip_source_prefix(r.rel_path, "drive_file")
+        if term and term not in r.name.lower() and term not in clean_p.lower():
+            continue
+
+        members = groups.get(content_key[r.id], [r])
+        copy_count = len(members)
+        is_unique = copy_count == 1
+        if mode == "unique_only" and not is_unique:
+            continue
+        if mode == "duplicates" and is_unique:
+            continue
+
+        # Ask SME_Taxonomy_Archivist where this file WOULD live on an upper floor if rescued from backup!
+        suggested = classify_artifact("", filename=r.name, folder="", rel_path=r.name)
+        if suggested["is_basement"]:
+            suggested = {
+                "floor_id": "F6",
+                "floor_code": "PH · F6",
+                "space_id": "ph_cabinet",
+                "space_name": "Master Verified Proof & Index Cabinet",
+                "tags": suggested["tags"],
+            }
+
+        try:
+            tags = json.loads(r.tags_json or "[]")
+        except Exception:
+            tags = []
+
+        inspected.append({
+            "id": r.id,
+            "name": r.name,
+            "path": clean_p,
+            "top_bucket": r.top_bucket,
+            "ext": r.ext,
+            "size_bytes": int(r.size_bytes or 0),
+            "size_kb": round((r.size_bytes or 0) / 1024, 1),
+            "copy_count": copy_count,
+            "is_unique": is_unique,
+            "is_basement": bool(r.is_basement),
+            "current_floor": r.floor_code,
+            "current_space": r.space_name,
+            "suggested_floor_id": suggested["floor_id"],
+            "suggested_floor_code": suggested["floor_code"],
+            "suggested_space_id": suggested["space_id"],
+            "suggested_space_name": suggested["space_name"],
+            "tags": tags,
+            "promoted": "usb-canonical" in tags,
+            "duplicate_paths": [
+                _strip_source_prefix(m.rel_path, "drive_file")
+                for m in members if m.id != r.id
+            ][:4],
+        })
+
+    inspected.sort(key=lambda x: (x["promoted"], -x["size_bytes"], x["name"].lower()))
+    return {
+        "ok": True,
+        "summary": snap["summary"],
+        "clusters": snap["clusters"],
+        "selected_cluster": target_cluster,
+        "mode": mode,
+        "total_matched": len(inspected),
+        "items": inspected[: min(max(1, limit), 250)],
+    }
+
+
+def promote_catalog_item(
+    db,
+    item_id: int,
+    *,
+    floor_id: Optional[str] = None,
+    space_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Non-destructively promote a unique document from a Basement/backup cluster into
+    its canonical Upper-Floor High-Rise Office/Cabinet and tag it `usb-canonical`."""
+    item = db.query(LibbyCatalogItem).filter(LibbyCatalogItem.id == int(item_id)).first()
+    if not item:
+        raise FileNotFoundError(f"Catalog item {item_id} not found")
+
+    if space_id and space_id in _SPACE_MAP:
+        fl, sp = _SPACE_MAP[space_id]
+    elif floor_id and floor_id.upper() in _FLOOR_MAP:
+        fl = _FLOOR_MAP[floor_id.upper()]
+        sp = fl["spaces"][0]
+    else:
+        sug = classify_artifact("", filename=item.name, folder="", rel_path=item.name)
+        fl, sp = _SPACE_MAP.get(sug["space_id"], (_FLOOR_MAP["F6"], _FLOOR_MAP["F6"]["spaces"][2]))
+        if fl["id"] == "B1":
+            fl, sp = _SPACE_MAP["ph_cabinet"]
+
+    try:
+        tags = json.loads(item.tags_json or "[]")
+    except Exception:
+        tags = []
+    for t in ("usb-canonical", "promoted-from-cluster"):
+        if t not in tags:
+            tags.append(t)
+
+    item.floor_id = fl["id"]
+    item.floor_code = fl["code"]
+    item.space_id = sp["id"]
+    item.space_type = sp["type"]
+    item.space_name = sp["name"]
+    item.is_basement = fl["id"] == "B1"
+    item.tags_json = json.dumps(tags, ensure_ascii=False)
+    db.commit()
+
+    invalidate_highrise_cache()
+    _CLUSTER_AUDIT_CACHE.clear()
+    return {
+        "ok": True,
+        "id": item.id,
+        "name": item.name,
+        "path": _strip_source_prefix(item.rel_path, item.source),
+        "floor_id": item.floor_id,
+        "floor_code": item.floor_code,
+        "space_id": item.space_id,
+        "space_name": item.space_name,
+        "tags": tags,
+    }
+

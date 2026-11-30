@@ -4,6 +4,15 @@ All notable changes made to the LibbyHD edition of Odysseus (`C:\Users\15192\fam
 
 ## 2026-11-30
 
+### Front Desk Master TOC, Full Recursive Drive Ingestion & Surgical Cluster USB Condenser
+- **Persistent SQLite Master Catalog (`LibbyCatalogItem` / `libby_master_toc` in `core/database.py`):**
+  - Added full recursive ingestion (`ingest_all_drive_and_vault` in `services/libby_highrise.py`) indexing ALL `6,989` Google Drive files, `1,636` Drive folders, and `1,052` Obsidian notes (`9,677` total items in ~2.4s) into SQLite AND auto-generating `00_HOME/MASTER_TOC.md` in Obsidian.
+  - Added `Front Desk — Master Table of Contents` (`f1_master_toc`) on Floor 1 Lobby, isolated all device backups/clones (`RAW_BACKUP_*`, `LAPTOP_BACKUP_*`, `MAC_COMPLETE_BACKUPS`, `iCloud_CLONE_*`, `LIBBYRAW_EXT_BACKUP_*`) cleanly into Basement Vault `B1`, and isolated `KELLSIE-MACBOOK` behind the Floor 3 Kellsie privacy wall.
+- **Surgical Pre-Existing Cluster Audit & USB-Stick Condenser (`services/libby_highrise.py`, `routes/libbyhd_routes.py`, `static/libby/workspace.*`):**
+  - New endpoints: `GET /api/libbyhd/toc`, `POST /api/libbyhd/highrise/ingest`, `GET /api/libbyhd/highrise/ingest/status`, `GET /api/libbyhd/highrise/clusters`, `POST /api/libbyhd/highrise/promote`.
+  - Exact size+SHA-256 deduplication across all Drive clusters (`1,418.3 MB` raw → `1,033.9 MB` unique, eliminating `2,408` exact duplicate files / `384.4 MB` noise) with per-cluster unique-gem inspection and 1-click non-destructive **⬆ Promote to High-Rise** (`#usb-canonical`).
+  - Added 3 sub-modes inside `🏢 High-Rise` (`🏢 Building Floors`, `📖 Front Desk Master TOC`, `🔬 Surgical Cluster & USB Condenser`) and bumped SW cache to `odysseus-v1168-libbyhd-master-toc`.
+
 ### LibbyHD High-Rise Building Architecture, `SME_Taxonomy_Archivist` & Clean Concentric Mind Map
 - **Sorting, Tagging & High-Rise Filing SME (`SME_Taxonomy_Archivist` in `services/libby_router.py`, `services/libby_highrise.py`):**
   - Added `SME_Taxonomy_Archivist` as the 5th Witness on the Witness Bench with explicit `can_testify` / `cannot_testify` guardrails (non-destructive filing, quarantines `(1)` duplicates and `RAW_BACKUP_*` clutter to Basement Vault `B1` instead of deleting raw originals, enforces strict Callum vs. Finnley separation, Kellsie/ODSP wall, and `do_not_send` privacy lock).

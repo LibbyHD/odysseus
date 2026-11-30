@@ -29,9 +29,16 @@ const state = {
   selectedNodeId: null,
   // High-Rise Building & SME_Taxonomy_Archivist state
   highriseData: null,
+  hrMode: 'floors', // floors | toc | clusters
   hrTypeFilter: 'all',
   hrQuery: '',
   hrSelectedSpaceId: null,
+  tocOffset: 0,
+  tocLimit: 60,
+  tocSpaceId: '',
+  clusterSelected: '',
+  clusterMode: 'unique_only',
+  clusterQuery: '',
 };
 
 function esc(s) {
@@ -1037,15 +1044,17 @@ function renderHighRise() {
   const strip = $('hr-stats-strip');
   if (strip) {
     strip.innerHTML = [
-      `<span class="hr-stat-pill good"><strong>${st.cleanly_filed_notes ?? 0}</strong> / ${st.total_notes ?? 0} notes filed cleanly</span>`,
-      `<span class="hr-stat-pill warn"><strong>${st.needs_review_notes ?? 0}</strong> awaiting sorting desk</span>`,
-      `<span class="hr-stat-pill"><strong>${st.duplicate_notes_quarantined ?? 0}</strong> dupes quarantined in B1</span>`,
-      `<span class="hr-stat-pill"><strong>${st.raw_backup_dirs_quarantined ?? 0}</strong> RAW_BACKUPs isolated</span>`,
+      `<span class="hr-stat-pill good"><strong>${(st.total_indexed ?? 0).toLocaleString()}</strong> total indexed</span>`,
+      `<span class="hr-stat-pill"><strong>${(st.total_drive_files ?? 0).toLocaleString()}</strong> Drive files</span>`,
+      `<span class="hr-stat-pill"><strong>${(st.total_drive_folders ?? 0).toLocaleString()}</strong> Drive folders</span>`,
+      `<span class="hr-stat-pill"><strong>${(st.total_notes ?? 0).toLocaleString()}</strong> Obsidian notes</span>`,
+      `<span class="hr-stat-pill warn"><strong>${(st.basement_total ?? 0).toLocaleString()}</strong> in Basement B1</span>`,
       `<span class="hr-stat-pill lock"><strong>${st.do_not_send_shielded ?? 0}</strong> do_not_send locked</span>`,
-      `<span class="hr-stat-pill"><strong>${st.chat_transcript_files ?? 0}</strong> chat audit logs</span>`,
-      data.blueprint_path ? `<button class="hr-stat-pill good" id="hr-open-bp-btn" style="cursor:pointer;">📐 Open Saved Blueprint →</button>` : '',
+      data.toc_markdown_path ? `<button class="hr-stat-pill good" id="hr-open-toc-md-btn" style="cursor:pointer;">📖 Open MASTER_TOC.md →</button>` : '',
+      data.blueprint_path ? `<button class="hr-stat-pill good" id="hr-open-bp-btn" style="cursor:pointer;">📐 Open Blueprint →</button>` : '',
     ].join('');
     $('hr-open-bp-btn')?.addEventListener('click', () => openNote(data.blueprint_path));
+    $('hr-open-toc-md-btn')?.addEventListener('click', () => openNote(data.toc_markdown_path));
   }
 
   const q = (state.hrQuery || '').trim().toLowerCase();
@@ -1176,16 +1185,24 @@ function renderHighRiseDrawer(fl, sp) {
     <div class="hr-privacy-box"><strong>Privacy &amp; Filing Boundary:</strong> ${esc(sp.privacy)}</div>
     <div style="display:flex;flex-wrap:wrap;gap:4px;">${(sp.tags || []).map((t) => `<span class="hr-tag">#${esc(t)}</span>`).join('')}</div>
     <div class="hr-drawer-actions">
-      ${sp.drill_query ? `<button class="mini-btn primary" id="hr-drawer-mindmap">✦ Focus in Mind Map</button>` : ''}
+      <button class="mini-btn primary" id="hr-drawer-toc">📖 View All in Front Desk TOC</button>
+      ${sp.drill_query ? `<button class="mini-btn" id="hr-drawer-mindmap">✦ Focus in Mind Map</button>` : ''}
       ${sp.open_action ? `<button class="mini-btn" id="hr-drawer-open">Open Workspace →</button>` : ''}
     </div>
-    <div class="hr-sec-label">Obsidian Notes Filed Here (${cnt.notes || 0})</div>
+    <div class="hr-sec-label">Obsidian Notes Filed Here (${(cnt.notes || 0).toLocaleString()})</div>
     <div class="hr-item-list">${notesHtml}</div>
-    <div class="hr-sec-label">Google Drive &amp; Cabinets (${cnt.drive || 0})</div>
+    <div class="hr-sec-label">Google Drive Files &amp; Folders (${(cnt.drive || 0).toLocaleString()})</div>
     <div class="hr-item-list">${driveHtml}</div>
     ${eventsHtml ? `<div class="hr-sec-label">Event Ledger (${cnt.events || 0})</div><div class="hr-item-list">${eventsHtml}</div>` : ''}
   `;
 
+  $('hr-drawer-toc')?.addEventListener('click', () => {
+    state.tocSpaceId = sp.id === 'f1_master_toc' ? '' : sp.id;
+    state.tocOffset = 0;
+    if ($('toc-floor')) $('toc-floor').value = sp.id === 'f1_master_toc' ? 'ALL' : fl.id;
+    if ($('toc-basement')) $('toc-basement').value = fl.id === 'B1' ? 'only' : 'all';
+    switchHighRiseMode('toc');
+  });
   $('hr-drawer-mindmap')?.addEventListener('click', () => {
     const inp = $('graph-focus-input');
     if (inp) inp.value = sp.drill_query || '';
@@ -1283,6 +1300,229 @@ $('hr-blueprint-save')?.addEventListener('click', async () => {
     loadHighRise(true);
   } catch (err) {
     toast(err.message);
+  }
+});
+
+/* ---------- High-Rise Sub-Modes: Front Desk Master TOC & Surgical Cluster Condenser ---------- */
+function switchHighRiseMode(mode) {
+  state.hrMode = mode;
+  document.querySelectorAll('.hr-mode-tab').forEach((b) => b.classList.toggle('active', b.dataset.hrmode === mode));
+  if ($('hr-panel-floors')) $('hr-panel-floors').hidden = mode !== 'floors';
+  if ($('hr-panel-toc')) $('hr-panel-toc').hidden = mode !== 'toc';
+  if ($('hr-panel-clusters')) $('hr-panel-clusters').hidden = mode !== 'clusters';
+  if (mode === 'toc') loadMasterToc();
+  else if (mode === 'clusters') loadClusterAudit();
+  else if (!state.highriseData) loadHighRise();
+}
+
+document.querySelectorAll('.hr-mode-tab').forEach((btn) => btn.addEventListener('click', () => {
+  if (btn.dataset.hrmode === 'toc') {
+    state.tocSpaceId = '';
+    state.tocOffset = 0;
+  }
+  switchHighRiseMode(btn.dataset.hrmode);
+}));
+
+async function loadMasterToc() {
+  const wrap = $('toc-table-wrap');
+  const meta = $('toc-meta');
+  if (meta) meta.textContent = 'Querying Front Desk Master TOC…';
+  const params = new URLSearchParams({
+    q: ($('toc-search')?.value || '').trim(),
+    floor_id: $('toc-floor')?.value || 'ALL',
+    space_id: state.tocSpaceId || '',
+    source: $('toc-source')?.value || 'all',
+    basement: $('toc-basement')?.value || 'all',
+    bucket: $('toc-bucket')?.value || '',
+    limit: String(state.tocLimit),
+    offset: String(state.tocOffset),
+  });
+  try {
+    const res = await api(`/api/libbyhd/toc?${params.toString()}`);
+    const s = res.summary || {};
+
+    // Populate Drive Cluster dropdown once
+    const bSel = $('toc-bucket');
+    if (bSel && bSel.options.length <= 1 && (res.top_buckets || []).length) {
+      for (const b of res.top_buckets) {
+        const opt = document.createElement('option');
+        opt.value = b.name;
+        opt.textContent = `${b.name} (${b.count.toLocaleString()})`;
+        bSel.appendChild(opt);
+      }
+    }
+
+    if (meta) {
+      meta.innerHTML = `Showing <strong>${(res.items || []).length}</strong> of <strong>${(s.filtered_total ?? 0).toLocaleString()}</strong> matches · Total Master TOC: <strong>${(s.total_items ?? 0).toLocaleString()}</strong> (${(s.drive_files ?? 0).toLocaleString()} Drive files, ${(s.drive_folders ?? 0).toLocaleString()} folders, ${(s.obsidian_notes ?? 0).toLocaleString()} Obsidian notes · ${(s.basement_count ?? 0).toLocaleString()} in Basement B1)${state.tocSpaceId ? ` · <button class="mini-btn" id="toc-clear-space" style="padding:2px 7px;">Clear Space Filter ×</button>` : ''}`;
+      $('toc-clear-space')?.addEventListener('click', () => { state.tocSpaceId = ''; state.tocOffset = 0; loadMasterToc(); });
+    }
+
+    const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b > 0 ? `${Math.max(1, Math.round(b / 1024))} KB` : '—');
+    const iconFor = (src) => (src === 'obsidian_note' ? '📝' : src === 'drive_folder' ? '📁' : '📄');
+
+    if (wrap) {
+      const rowsHtml = (res.items || []).map((it) => `
+        <tr>
+          <td><strong>${iconFor(it.source)} ${esc(it.name)}</strong><div class="toc-path" title="${esc(it.path)}">${esc(it.path)}</div></td>
+          <td><span class="hr-floor-code">${esc(it.floor_code)}</span> <span class="muted">${esc(it.space_name)}</span></td>
+          <td><code>${esc(it.ext || it.source)}</code></td>
+          <td>${fmtSize(it.size_bytes)}</td>
+          <td>${(it.tags || []).slice(0, 3).map((t) => `<span class="hr-tag">#${esc(t)}</span>`).join('')}</td>
+          <td><button class="mini-btn toc-open-btn" data-src="${esc(it.source)}" data-path="${esc(it.path)}">Open</button></td>
+        </tr>`).join('');
+      wrap.innerHTML = `<table class="toc-table">
+        <thead><tr><th>File / Folder / Note</th><th>Floor &amp; Space</th><th>Type</th><th>Size</th><th>Tags</th><th></th></tr></thead>
+        <tbody>${rowsHtml || '<tr><td colspan="6" class="muted">No items matched that filter.</td></tr>'}</tbody>
+      </table>`;
+      wrap.querySelectorAll('.toc-open-btn').forEach((btn) => btn.addEventListener('click', () => {
+        if (btn.dataset.src === 'obsidian_note') openNote(btn.dataset.path);
+        else if (btn.dataset.src === 'drive_folder') runOpenAction({ type: 'open_drive', path: btn.dataset.path, query: '' });
+        else runOpenAction({ type: 'preview_drive_file', path: btn.dataset.path });
+      }));
+    }
+
+    const pInfo = $('toc-page-info');
+    const total = s.filtered_total || 0;
+    const start = total ? state.tocOffset + 1 : 0;
+    const end = Math.min(total, state.tocOffset + (res.items || []).length);
+    if (pInfo) pInfo.textContent = `${start.toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()}`;
+    if ($('toc-prev')) $('toc-prev').disabled = state.tocOffset <= 0;
+    if ($('toc-next')) $('toc-next').disabled = end >= total;
+  } catch (err) {
+    if (meta) meta.textContent = err.message;
+  }
+}
+
+let _tocDebounce = null;
+$('toc-search')?.addEventListener('input', () => {
+  clearTimeout(_tocDebounce);
+  _tocDebounce = setTimeout(() => { state.tocOffset = 0; loadMasterToc(); }, 220);
+});
+['toc-floor', 'toc-source', 'toc-basement', 'toc-bucket'].forEach((id) => {
+  $(id)?.addEventListener('change', () => { state.tocOffset = 0; loadMasterToc(); });
+});
+$('toc-prev')?.addEventListener('click', () => { state.tocOffset = Math.max(0, state.tocOffset - state.tocLimit); loadMasterToc(); });
+$('toc-next')?.addEventListener('click', () => { state.tocOffset += state.tocLimit; loadMasterToc(); });
+$('toc-open-md')?.addEventListener('click', () => openNote('00_HOME/MASTER_TOC.md'));
+
+async function loadClusterAudit() {
+  const hero = $('cl-usb-hero');
+  const listEl = $('cl-clusters-list');
+  const filesEl = $('cl-files-list');
+  if (filesEl) filesEl.innerHTML = '<p class="muted">Running exact SHA-256 deduplication across pre-existing clusters…</p>';
+  const params = new URLSearchParams({
+    cluster: state.clusterSelected || '',
+    mode: state.clusterMode || 'unique_only',
+    q: (state.clusterQuery || '').trim(),
+    limit: '120',
+  });
+  try {
+    const res = await api(`/api/libbyhd/highrise/clusters?${params.toString()}`);
+    state.clusterSelected = res.selected_cluster || '';
+    const s = res.summary || {};
+
+    if (hero) {
+      hero.innerHTML = `
+        <div><strong>💾 USB-Ready Condensation Audit:</strong> Raw Drive = <strong>${s.raw_mb} MB</strong> (${(s.total_drive_files || 0).toLocaleString()} files) → Deduplicated Unique Footprint = <strong style="color:var(--teal)">${s.unique_usb_mb} MB</strong> (${(s.unique_content_files || 0).toLocaleString()} unique files)</div>
+        <div><span class="hr-stat-pill good"><strong>${s.saved_mb} MB (${s.compression_pct}%)</strong> exact duplicate noise eliminated</span></div>
+      `;
+    }
+
+    if (listEl) {
+      listEl.innerHTML = (res.clusters || []).map((c) => `
+        <button class="cl-card${c.name === state.clusterSelected ? ' selected' : ''}" data-cname="${esc(c.name)}">
+          <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;">
+            <strong>${c.is_basement ? '🗄' : '📁'} ${esc(c.name)}</strong>
+            <span class="hr-space-cnt">${c.raw_mb} MB</span>
+          </div>
+          <div class="cl-card-meta">
+            <span style="color:var(--teal)">💎 ${c.unique_only_files.toLocaleString()} unique (${c.unique_only_mb} MB)</span>
+            <span>♻ ${c.duplicate_files.toLocaleString()} dupes (${c.duplicate_mb} MB)</span>
+          </div>
+        </button>`).join('');
+      listEl.querySelectorAll('.cl-card').forEach((btn) => btn.addEventListener('click', () => {
+        state.clusterSelected = btn.dataset.cname;
+        loadClusterAudit();
+      }));
+    }
+
+    if ($('cl-selected-title')) {
+      $('cl-selected-title').textContent = `${state.clusterSelected || 'All Clusters'} (${(res.total_matched || 0).toLocaleString()} shown)`;
+    }
+
+    if (filesEl) {
+      const items = res.items || [];
+      filesEl.innerHTML = items.length ? items.map((it) => `
+        <div class="cl-file-row">
+          <div class="cl-file-main">
+            <strong>${it.is_unique ? '💎' : '♻'} ${esc(it.name)} <span class="muted" style="font-weight:400;">(${it.size_kb} KB · ${esc(it.ext)})</span></strong>
+            <div class="toc-path" title="${esc(it.path)}">${esc(it.path)}</div>
+            <div style="margin-top:4px;font-size:.82em;">
+              Currently: <span class="hr-floor-code">${esc(it.current_floor)}</span>
+              → Suggested High-Rise: <strong style="color:var(--teal)">${esc(it.suggested_floor_code)} · ${esc(it.suggested_space_name)}</strong>
+              ${it.copy_count > 1 ? `<span class="hr-flag">${it.copy_count} identical copies</span>` : '<span class="hr-tag">unique gem</span>'}
+              ${it.promoted ? '<span class="hr-tag">#usb-canonical ✓</span>' : ''}
+            </div>
+          </div>
+          <div class="cl-file-actions">
+            <button class="mini-btn cl-preview-btn" data-path="${esc(it.path)}">👁 Preview</button>
+            <button class="mini-btn primary cl-promote-btn" data-id="${it.id}" data-floor="${esc(it.suggested_floor_id)}" data-space="${esc(it.suggested_space_id)}"${it.promoted ? ' disabled' : ''}>${it.promoted ? '✓ On Upper Floor' : '⬆ Promote to High-Rise'}</button>
+          </div>
+        </div>`).join('')
+        : '<p class="muted">No files matched in this cluster view.</p>';
+
+      filesEl.querySelectorAll('.cl-preview-btn').forEach((btn) => btn.addEventListener('click', () => {
+        runOpenAction({ type: 'preview_drive_file', path: btn.dataset.path });
+      }));
+      filesEl.querySelectorAll('.cl-promote-btn').forEach((btn) => btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const pr = await api('/api/libbyhd/highrise/promote', {
+            method: 'POST',
+            body: JSON.stringify({ id: Number(btn.dataset.id), floor_id: btn.dataset.floor, space_id: btn.dataset.space }),
+          });
+          btn.textContent = `✓ ${pr.floor_code}`;
+          toast(`Promoted ${pr.name} → ${pr.floor_code} · ${pr.space_name} (#usb-canonical)`);
+          state.highriseData = null;
+        } catch (err) {
+          toast(err.message);
+          btn.disabled = false;
+        }
+      }));
+    }
+  } catch (err) {
+    if (filesEl) filesEl.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+  }
+}
+
+document.querySelectorAll('.cl-mode-chip').forEach((btn) => btn.addEventListener('click', () => {
+  document.querySelectorAll('.cl-mode-chip').forEach((x) => x.classList.toggle('active', x === btn));
+  state.clusterMode = btn.dataset.clmode || 'unique_only';
+  loadClusterAudit();
+}));
+let _clDebounce = null;
+$('cl-file-search')?.addEventListener('input', (e) => {
+  state.clusterQuery = e.target.value || '';
+  clearTimeout(_clDebounce);
+  _clDebounce = setTimeout(loadClusterAudit, 220);
+});
+
+$('hr-ingest-btn')?.addEventListener('click', async () => {
+  const btn = $('hr-ingest-btn');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Ingesting All Drive & Vault…'; }
+  try {
+    const res = await api('/api/libbyhd/highrise/ingest?vector_sync=true', { method: 'POST' });
+    const c = res.counts || {};
+    toast(`Indexed ${(c.total_items || 0).toLocaleString()} items (${(c.drive_files || 0).toLocaleString()} Drive files, ${(c.drive_folders || 0).toLocaleString()} folders) in ${res.elapsed_seconds}s!`);
+    state.highriseData = null;
+    loadVaultTree();
+    await loadHighRise(true);
+    if (state.hrMode === 'toc') loadMasterToc();
+    else if (state.hrMode === 'clusters') loadClusterAudit();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '⚡ Re-Ingest All Drive & Vault'; }
   }
 });
 

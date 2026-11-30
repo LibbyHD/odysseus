@@ -299,4 +299,56 @@ def test_highrise_building_sme_taxonomy_archivist_and_auto_tagging(ws_client, tm
     hr_after = ws_client.get("/api/libbyhd/highrise").json()
     assert hr_after["blueprint_path"] == "00_HOME/HIGHRISE_BLUEPRINT.md"
 
+    # 6. Full recursive Drive & Vault ingestion -> Front Desk Master TOC + Surgical Cluster USB Condenser
+    raw_dir = drive / "RAW_BACKUP_NOT_SOURCE_OF_TRUTH" / "nested_sub"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    # Exact duplicate of AUDIO_EVIDENCE/rogers_call_log.txt AND a unique-only gem inside RAW_BACKUP
+    (raw_dir / "rogers_copy.txt").write_text(
+        "Rogers billing dispute call log — hold time 48 minutes.",
+        encoding="utf-8",
+    )
+    (raw_dir / "finnley_unique_clinic_letter.txt").write_text(
+        "Unique McMaster cardiology letter only found in backup cluster.",
+        encoding="utf-8",
+    )
+
+    ing = ws_client.post("/api/libbyhd/highrise/ingest").json()
+    assert ing["ok"] is True
+    assert ing["toc_markdown_path"] == "00_HOME/MASTER_TOC.md"
+    assert ing["counts"]["drive_files"] >= 4
+    assert ing["counts"]["drive_folders"] >= 3
+    assert ing["counts"]["obsidian_notes"] >= 4
+
+    # Front Desk Master TOC search & basement filtering
+    toc_all = ws_client.get("/api/libbyhd/toc", params={"q": "finnley_unique_clinic_letter"}).json()
+    assert toc_all["ok"] is True
+    assert toc_all["summary"]["filtered_total"] == 1
+    assert toc_all["items"][0]["is_basement"] is True
+
+    toc_upper = ws_client.get("/api/libbyhd/toc", params={"basement": "exclude"}).json()
+    assert all(not it["is_basement"] for it in toc_upper["items"])
+
+    # Surgical Cluster Audit detects exact duplicate + unique gem
+    cl_uniq = ws_client.get("/api/libbyhd/highrise/clusters", params={
+        "cluster": "RAW_BACKUP_NOT_SOURCE_OF_TRUTH",
+        "mode": "unique_only",
+    }).json()
+    assert cl_uniq["ok"] is True
+    assert cl_uniq["summary"]["duplicate_files"] >= 1
+    gem = next(i for i in cl_uniq["items"] if i["name"] == "finnley_unique_clinic_letter.txt")
+    assert gem["is_unique"] is True
+    assert gem["suggested_floor_id"] == "F5"
+
+    # Non-destructive promotion moves the unique gem from Basement B1 onto Floor 5 (#usb-canonical)
+    pr = ws_client.post("/api/libbyhd/highrise/promote", json={
+        "id": gem["id"],
+        "floor_id": "F5",
+        "space_id": "f5_finnley_office",
+    })
+    assert pr.status_code == 200
+    assert pr.json()["floor_id"] == "F5"
+    assert "usb-canonical" in pr.json()["tags"]
+    assert (raw_dir / "finnley_unique_clinic_letter.txt").exists()  # raw original preserved!
+
+
 

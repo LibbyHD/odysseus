@@ -123,13 +123,20 @@
           <div class="hr-top">
             <div class="hr-title-row">
               <div>
-                <h2>🏢 LibbyHD High-Rise Building</h2>
-                <p class="muted" style="margin:2px 0 0;">Each floor is an ecosystem with Offices, Boardrooms, Conference Rooms &amp; File Cabinets — sorted &amp; tagged by <strong>SME_Taxonomy_Archivist</strong>.</p>
+                <h2>🏢 LibbyHD High-Rise Building &amp; Front Desk Master TOC</h2>
+                <p class="muted" style="margin:2px 0 0;">Floors, Offices, Boardrooms, Conference Rooms, Cabinets &amp; Basement Vault — indexed across ALL Google Drive files/folders &amp; Obsidian by <strong>SME_Taxonomy_Archivist</strong>.</p>
               </div>
               <div class="hr-top-btns">
+                <button id="hr-ingest-btn" data-libby-id="highrise-ingest-btn" class="mini-btn primary">⚡ Re-Ingest All Drive &amp; Vault</button>
                 <button id="hr-blueprint-toggle" data-libby-id="highrise-blueprint-btn" class="mini-btn">📥 Paste ChatGPT Blueprint</button>
                 <button id="hr-refresh-btn" data-libby-id="highrise-refresh-btn" class="mini-btn">↻ Re-Audit</button>
               </div>
+            </div>
+
+            <div class="hr-mode-tabs" role="tablist" aria-label="High-Rise mode">
+              <button class="hr-mode-tab active" data-hrmode="floors" data-libby-id="hr-mode-floors">🏢 Building Floors (PH → B1)</button>
+              <button class="hr-mode-tab" data-hrmode="toc" data-libby-id="hr-mode-toc">📖 Front Desk Master TOC</button>
+              <button class="hr-mode-tab" data-hrmode="clusters" data-libby-id="hr-mode-clusters">🔬 Surgical Cluster &amp; USB Condenser</button>
             </div>
 
             <div id="hr-stats-strip" class="hr-stats-strip"></div>
@@ -167,13 +174,75 @@
             </div>
           </div>
 
-          <div class="hr-body">
+          <div id="hr-panel-floors" class="hr-body">
             <div id="hr-floors-stack" class="hr-floors-stack">
               <p class="muted">Loading High-Rise floors…</p>
             </div>
             <aside id="hr-space-drawer" class="hr-space-drawer" aria-label="Selected High-Rise Space">
               <div class="empty-state">Select any <strong>Office</strong>, <strong>Boardroom</strong>, <strong>Conference Room</strong>, or <strong>File Cabinet</strong> on any floor to inspect its filed Obsidian notes, Drive records, privacy locks, and Mind Map cluster.</div>
             </aside>
+          </div>
+
+          <!-- Sub-panel 2: Front Desk Master Table of Contents -->
+          <div id="hr-panel-toc" class="hr-subpanel" hidden>
+            <div class="toc-bar">
+              <input id="toc-search" data-libby-id="toc-search" type="search" placeholder="Search ALL ingested Drive files, folders &amp; Obsidian notes (name, folder, path, tag)…">
+              <select id="toc-floor" data-libby-id="toc-floor">
+                <option value="ALL">All Floors</option>
+                <option value="F6">PH · F6 Penthouse</option>
+                <option value="F5">F5 Paediatric Care</option>
+                <option value="F4">F4 Advocacy &amp; Benefits</option>
+                <option value="F3">F3 Medical &amp; Caregiver</option>
+                <option value="F2">F2 Commercial &amp; Finance</option>
+                <option value="F1">F1 Lobby &amp; Front Desk</option>
+                <option value="B1">B1 Basement Vault</option>
+              </select>
+              <select id="toc-source" data-libby-id="toc-source">
+                <option value="all">All Sources</option>
+                <option value="drive_file">Drive Files</option>
+                <option value="drive_folder">Drive Folders</option>
+                <option value="obsidian_note">Obsidian Notes</option>
+              </select>
+              <select id="toc-basement" data-libby-id="toc-basement">
+                <option value="all">Upper + Basement</option>
+                <option value="exclude">Upper Floors Only</option>
+                <option value="only">Basement Vault Only</option>
+              </select>
+              <select id="toc-bucket" data-libby-id="toc-bucket">
+                <option value="">All Drive Clusters</option>
+              </select>
+              <button id="toc-open-md" class="mini-btn" title="Open auto-generated Obsidian Master TOC note">📄 MASTER_TOC.md</button>
+            </div>
+            <div id="toc-meta" class="toc-meta muted">Loading Front Desk Master TOC…</div>
+            <div id="toc-table-wrap" class="toc-table-wrap"></div>
+            <div class="toc-pager">
+              <button id="toc-prev" class="mini-btn">← Prev</button>
+              <span id="toc-page-info" class="muted"></span>
+              <button id="toc-next" class="mini-btn">Next →</button>
+            </div>
+          </div>
+
+          <!-- Sub-panel 3: Surgical Pre-Existing Cluster Audit & USB Condenser -->
+          <div id="hr-panel-clusters" class="hr-subpanel" hidden>
+            <div id="cl-usb-hero" class="cl-usb-hero">Calculating exact SHA-256 deduplication &amp; USB stick footprint…</div>
+            <div class="cl-split">
+              <div class="cl-list-col">
+                <div class="hr-sec-label" style="margin:0 0 8px;">Pre-Existing Drive Clusters (Click to Inspect)</div>
+                <div id="cl-clusters-list" class="cl-clusters-list"></div>
+              </div>
+              <div class="cl-detail-col">
+                <div class="cl-detail-bar">
+                  <strong id="cl-selected-title">Select a cluster</strong>
+                  <div class="hr-type-chips">
+                    <button class="cl-mode-chip active" data-clmode="unique_only">💎 Unique Gems Only</button>
+                    <button class="cl-mode-chip" data-clmode="duplicates">♻ Exact Duplicates</button>
+                    <button class="cl-mode-chip" data-clmode="all">All Files</button>
+                  </div>
+                  <input id="cl-file-search" type="search" placeholder="Filter files in this cluster…">
+                </div>
+                <div id="cl-files-list" class="cl-files-list"></div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
