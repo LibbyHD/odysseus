@@ -1439,6 +1439,22 @@
     return ids;
   }
 
+  async function recordChatTranscript(entry) {
+    try {
+      await fetch('/api/libbyhd/chat-transcript', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          page_route: window.location.pathname + window.location.hash,
+          session_id: sessionId || '',
+          model: sessionModel || '',
+          ...entry,
+        }),
+      });
+    } catch (_) {}
+  }
+
   async function sendMessage(rawText) {
     const text = (rawText || '').trim();
     if (!text && !pendingFiles.length) return;
@@ -1447,6 +1463,7 @@
       return;
     }
 
+    const startedAt = Date.now();
     const attachedNames = pendingFiles.map((f) => f.name);
     const displayText = text || `Attached: ${attachedNames.join(', ')}`;
     messages.push({ role: 'user', text: displayText });
@@ -1495,6 +1512,7 @@
         assistantMsg.status = '';
         assistantMsg.error = errText;
         renderMessages();
+        recordChatTranscript({ user_message: displayText, status: 'error', error: errText, latency_ms: Date.now() - startedAt });
         return;
       }
 
@@ -1502,6 +1520,7 @@
       const decoder = new TextDecoder();
       let buf = '';
       let sawText = false;
+      let nextIsError = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -1511,16 +1530,31 @@
         buf = lines.pop() || '';
         for (const rawLine of lines) {
           const line = rawLine.trim();
+          if (line.startsWith('event:')) {
+            nextIsError = line.slice(6).trim() === 'error';
+            continue;
+          }
           if (!line.startsWith('data: ')) continue;
           const payload = line.slice(6).trim();
           if (payload === '[DONE]') break;
           let parsed = null;
-          try { parsed = JSON.parse(payload); } catch (_) { continue; }
+          try { parsed = JSON.parse(payload); } catch (_) {
+            if (nextIsError || payload) {
+              assistantMsg.error = payload;
+              assistantMsg.status = '';
+              renderMessages();
+            }
+            nextIsError = false;
+            continue;
+          }
           if (!parsed || typeof parsed !== 'object') continue;
 
-          if (parsed.error) {
-            assistantMsg.error = typeof parsed.error === 'string' ? parsed.error : (parsed.error.message || 'Chat error');
+          if (nextIsError || parsed.error || parsed.type === 'error') {
+            assistantMsg.error = typeof parsed.error === 'string'
+              ? parsed.error
+              : (parsed.error?.message || parsed.message || 'Model returned an error');
             assistantMsg.status = '';
+            nextIsError = false;
             renderMessages();
             continue;
           }
@@ -1555,9 +1589,25 @@
       assistantMsg.status = '';
       if (!sawText && !assistantMsg.error && sid) {
         await loadHistory(sid);
+        const last = messages[messages.length - 1];
+        if (!last || last.role !== 'assistant' || !last.text.trim()) {
+          assistantMsg.error = 'No AI reply received. Check Connectors (Ollama or /setup gemini).';
+          messages.push(assistantMsg);
+          renderMessages();
+        } else {
+          assistantMsg.text = last.text;
+        }
       } else {
         renderMessages();
       }
+
+      recordChatTranscript({
+        user_message: displayText,
+        assistant_reply: assistantMsg.text || '',
+        status: assistantMsg.error ? 'error' : 'ok',
+        error: assistantMsg.error || '',
+        latency_ms: Date.now() - startedAt,
+      });
 
       // Execute any structured ```libby-actions``` plan emitted by the model visibly on screen!
       const actionPlan = extractLibbyActionBlocks(assistantMsg.text);
@@ -1575,6 +1625,7 @@
         assistantMsg.status = '';
         assistantMsg.error = err?.message || 'Unable to reach Libby chat.';
         renderMessages();
+        recordChatTranscript({ user_message: displayText, status: 'error', error: assistantMsg.error, latency_ms: Date.now() - startedAt });
       } else {
         assistantMsg.status = '';
         if (!assistantMsg.text) assistantMsg.text = '(Stopped)';

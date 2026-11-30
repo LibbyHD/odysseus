@@ -19,6 +19,7 @@ import logging
 import mimetypes
 import os
 import re
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime
@@ -40,6 +41,13 @@ from services.libby_router import (
 logger = logging.getLogger(__name__)
 
 WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]")
+
+_VAULT_CACHE: Dict[str, Tuple[float, Any]] = {}
+_VAULT_CACHE_TTL = 30.0
+
+
+def _invalidate_vault_cache() -> None:
+    _VAULT_CACHE.clear()
 
 FOLDER_COLORS: Dict[str, str] = {
     "00_HOME": "#e8b25c",
@@ -168,6 +176,11 @@ def list_vault_tree() -> Dict[str, Any]:
     if not vault:
         return {"ok": True, "available": False, "vault_name": "", "total_notes": 0, "tree": []}
 
+    ckey = f"tree:{vault.resolve()}"
+    cached = _VAULT_CACHE.get(ckey)
+    if cached and (time.monotonic() - cached[0]) < _VAULT_CACHE_TTL:
+        return cached[1]
+
     notes = _all_vault_notes(vault)
     root_node: Dict[str, Any] = {"name": vault.name, "path": "", "type": "dir", "children": {}}
 
@@ -206,13 +219,15 @@ def list_vault_tree() -> Dict[str, Any]:
         files.sort(key=lambda f: f["name"].lower())
         return dirs + files
 
-    return {
+    res = {
         "ok": True,
         "available": True,
         "vault_name": vault.name,
         "total_notes": len(notes),
         "tree": _finalize(root_node),
     }
+    _VAULT_CACHE[ckey] = (time.monotonic(), res)
+    return res
 
 
 def read_vault_note(rel_path: str) -> Dict[str, Any]:
@@ -299,6 +314,7 @@ def save_vault_note(rel_path: str, content: str, *, create_only: bool = False) -
         raise ValueError(f"Note already exists: {clean}")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
+    _invalidate_vault_cache()
     return read_vault_note(target.relative_to(vault).as_posix())
 
 
@@ -315,6 +331,7 @@ def append_vault_note(rel_path: str, text: str, *, heading: Optional[str] = None
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     block = f"\n\n### {heading} ({stamp})\n{text.strip()}\n" if heading else f"\n- **[{stamp}]** {text.strip()}\n"
     target.write_text(existing.rstrip() + block, encoding="utf-8")
+    _invalidate_vault_cache()
     return read_vault_note(target.relative_to(vault).as_posix())
 
 
@@ -376,6 +393,11 @@ def build_obsidian_graph(focus: Optional[str] = None) -> Dict[str, Any]:
     if not vault:
         return {"ok": True, "available": False, "nodes": [], "edges": [], "focus_id": None}
 
+    ckey = f"graph:{vault.resolve()}:{(focus or '').strip().lower()}"
+    cached = _VAULT_CACHE.get(ckey)
+    if cached and (time.monotonic() - cached[0]) < _VAULT_CACHE_TTL:
+        return cached[1]
+
     idx, notes = _build_note_index(vault)
     nodes_map: Dict[str, Dict[str, Any]] = {}
     edges: List[Dict[str, str]] = []
@@ -431,7 +453,7 @@ def build_obsidian_graph(focus: Optional[str] = None) -> Dict[str, Any]:
             highlight_ids = sorted(nbrs)
 
     nodes = sorted(nodes_map.values(), key=lambda n: (-n["degree"], n["label"].lower()))
-    return {
+    res = {
         "ok": True,
         "available": True,
         "nodes": nodes,
@@ -439,6 +461,8 @@ def build_obsidian_graph(focus: Optional[str] = None) -> Dict[str, Any]:
         "focus_id": focus_id,
         "highlight_ids": highlight_ids,
     }
+    _VAULT_CACHE[ckey] = (time.monotonic(), res)
+    return res
 
 
 def build_connected_mindmap(

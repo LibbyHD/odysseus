@@ -207,3 +207,30 @@ def test_personal_docs_skips_damaged_files_instead_of_crashing(tmp_path):
     good_entry = next(f for f in indexed if f["name"] == "good.md")
     assert any("Finnley care log" in ch for ch in good_entry["chunks"])
 
+
+def test_chat_transcript_audit_logger_saves_jsonl_and_markdown(feedback_env, tmp_path, monkeypatch):
+    tdir = tmp_path / "MyDrive_docs" / "LibbyHD" / "chat_transcripts"
+    monkeypatch.setenv("LIBBYHD_TRANSCRIPTS_DIR", str(tdir))
+    client = feedback_env["client"]
+
+    r = client.post("/api/libbyhd/chat-transcript", json={
+        "user_message": "are you functioning",
+        "assistant_reply": "Yes — connected and ready.",
+        "session_id": "sess-001",
+        "model": "qwen2.5",
+        "page_route": "/home",
+        "status": "ok",
+        "latency_ms": 420,
+    })
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+
+    listing = client.get("/api/libbyhd/chat-transcripts").json()
+    assert listing["ok"] is True
+    assert len(listing["files"]) == 1
+    md_text = (tdir / listing["files"][0]["name"]).read_text(encoding="utf-8")
+    assert "are you functioning" in md_text
+    assert "Yes — connected and ready." in md_text
+
+

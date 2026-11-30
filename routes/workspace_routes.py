@@ -43,12 +43,12 @@ def setup_workspace_routes() -> APIRouter:
     # ---------------- Obsidian Vault ----------------
 
     @router.get("/vault/tree")
-    async def api_vault_tree(request: Request):
+    def api_vault_tree(request: Request):
         _caller(request)
         return list_vault_tree()
 
     @router.get("/vault/note")
-    async def api_vault_read(request: Request, path: str = Query(...)):
+    def api_vault_read(request: Request, path: str = Query(...)):
         _caller(request)
         try:
             return read_vault_note(path)
@@ -89,12 +89,12 @@ def setup_workspace_routes() -> APIRouter:
         return {"ok": True, "query": q, "results": search_vault(q, limit=limit)}
 
     @router.get("/vault/graph")
-    async def api_vault_graph(request: Request, focus: Optional[str] = Query(None)):
+    def api_vault_graph(request: Request, focus: Optional[str] = Query(None)):
         _caller(request)
         return build_obsidian_graph(focus=focus)
 
     @router.get("/mindmap")
-    async def api_connected_mindmap(
+    def api_connected_mindmap(
         request: Request,
         focus: Optional[str] = Query(None),
         include_all: bool = Query(False),

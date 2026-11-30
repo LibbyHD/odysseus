@@ -231,12 +231,18 @@ class PersonalDocsManager:
         self.load_directories()
         self._load_excluded()
         if defer_refresh:
-            import threading
-            threading.Thread(
-                target=self._safe_background_refresh,
-                name="personal-docs-refresh",
-                daemon=True,
-            ).start()
+            # When ChromaDB vector RAG is already healthy, avoid hogging the GIL
+            # re-parsing thousands of PDFs/DOCX files at every server boot; users
+            # can still trigger an explicit refresh/re-index from Library.
+            if self.rag_manager and getattr(self.rag_manager, "healthy", False):
+                logger.info("Skipping eager startup keyword PDF walk (ChromaDB VectorRAG is healthy)")
+            else:
+                import threading
+                threading.Thread(
+                    target=self._safe_background_refresh,
+                    name="personal-docs-refresh",
+                    daemon=True,
+                ).start()
         else:
             self.refresh_index()
 

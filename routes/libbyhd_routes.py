@@ -34,8 +34,10 @@ from services.libby_agent_control import (
     find_instant_proofs,
     get_approved_folders,
     get_feedback_dir,
+    list_chat_transcripts,
     list_feedback_items,
     log_agent_action,
+    log_chat_turn_to_drive,
     save_approved_folders,
     update_feedback_item,
 )
@@ -910,7 +912,7 @@ def setup_libbyhd_routes() -> APIRouter:
             db.close()
 
     @router.get("/connectors")
-    async def libbyhd_connectors_health(request: Request):
+    def libbyhd_connectors_health(request: Request):
         user = _caller(request)
         db = SessionLocal()
         try:
@@ -919,7 +921,7 @@ def setup_libbyhd_routes() -> APIRouter:
             db.close()
 
     @router.get("/proof")
-    async def libbyhd_instant_proof(
+    def libbyhd_instant_proof(
         request: Request,
         q: str = Query(""),
         advocate_safe: bool = Query(True),
@@ -931,5 +933,31 @@ def setup_libbyhd_routes() -> APIRouter:
             return find_instant_proofs(db, user, q, advocate_safe=advocate_safe, limit=limit)
         finally:
             db.close()
+
+    @router.post("/chat-transcript")
+    async def libbyhd_post_chat_transcript(request: Request):
+        user = _caller(request)
+        data = await request.json()
+        db = SessionLocal()
+        try:
+            return log_chat_turn_to_drive(
+                db,
+                user,
+                user_message=str(data.get("user_message") or ""),
+                assistant_reply=str(data.get("assistant_reply") or ""),
+                session_id=str(data.get("session_id") or ""),
+                model=str(data.get("model") or ""),
+                page_route=str(data.get("page_route") or "/"),
+                status=str(data.get("status") or "ok"),
+                error=str(data.get("error") or ""),
+                latency_ms=data.get("latency_ms"),
+            )
+        finally:
+            db.close()
+
+    @router.get("/chat-transcripts")
+    def libbyhd_list_chat_transcripts(request: Request):
+        _caller(request)
+        return list_chat_transcripts()
 
     return router

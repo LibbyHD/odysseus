@@ -759,3 +759,101 @@ def find_instant_proofs(
         "proofs": proofs[: limit * 3],
     }
 
+
+# ---------------------------------------------------------------------------
+# Automatic Chat Audit & Training Transcript Logger (Saved to MyDrive_docs)
+# ---------------------------------------------------------------------------
+
+def get_chat_transcripts_dir() -> Path:
+    """Resolve LibbyHD/chat_transcripts inside MyDrive_docs (falls back to data/chat_transcripts)."""
+    override = (os.getenv("LIBBYHD_TRANSCRIPTS_DIR") or "").strip()
+    if override:
+        d = Path(override)
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+    from services.libby_workspace import get_drive_root
+    drive = get_drive_root()
+    base = (drive / "LibbyHD" / "chat_transcripts") if drive else (get_data_dir() / "chat_transcripts")
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def log_chat_turn_to_drive(
+    db,
+    owner: Optional[str],
+    *,
+    user_message: str,
+    assistant_reply: str = "",
+    session_id: str = "",
+    model: str = "",
+    page_route: str = "/",
+    status: str = "ok",
+    error: str = "",
+    latency_ms: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Append a back-and-forth chat turn to daily .jsonl and .md files in MyDrive_docs for auditing & training."""
+    now = datetime.utcnow()
+    day = now.strftime("%Y-%m-%d")
+    ts = now.isoformat() + "Z"
+    tdir = get_chat_transcripts_dir()
+
+    record = {
+        "timestamp": ts,
+        "owner": owner or "Matthew",
+        "session_id": str(session_id or "")[:128],
+        "model": str(model or "")[:128],
+        "page_route": str(page_route or "/")[:255],
+        "status": str(status or "ok")[:32],
+        "latency_ms": latency_ms,
+        "user_message": str(user_message or ""),
+        "assistant_reply": str(assistant_reply or ""),
+        "error": str(error or ""),
+    }
+
+    jsonl_path = tdir / f"{day}.jsonl"
+    with jsonl_path.open("a", encoding="utf-8") as jf:
+        jf.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    md_path = tdir / f"{day}.md"
+    if not md_path.exists():
+        md_path.write_text(f"# Libby Chat Audit & Training Log — {day}\n\n", encoding="utf-8")
+    md_block = [
+        f"## {now.strftime('%H:%M:%S UTC')} · `{record['page_route']}` · model: `{record['model'] or 'default'}` · status: `{record['status']}`",
+        f"- **Session:** `{record['session_id'] or 'none'}`" + (f" · **Latency:** `{latency_ms} ms`" if latency_ms is not None else ""),
+        "",
+        f"**You:** {record['user_message']}",
+        "",
+    ]
+    if record["assistant_reply"]:
+        md_block.append(f"**Libby:** {record['assistant_reply']}")
+    elif record["error"]:
+        md_block.append(f"**Libby (Error):** `{record['error']}`")
+    else:
+        md_block.append("**Libby:** _(no reply returned)_")
+    md_block.append("\n---\n")
+    with md_path.open("a", encoding="utf-8") as mf:
+        mf.write("\n".join(md_block))
+
+    return {
+        "ok": True,
+        "timestamp": ts,
+        "jsonl_path": str(jsonl_path),
+        "markdown_path": str(md_path),
+    }
+
+
+def list_chat_transcripts(limit: int = 30) -> Dict[str, Any]:
+    tdir = get_chat_transcripts_dir()
+    files = []
+    for p in sorted(tdir.glob("*.md"), reverse=True)[:limit]:
+        st = p.stat()
+        files.append({
+            "name": p.name,
+            "path": str(p),
+            "jsonl_name": p.with_suffix(".jsonl").name,
+            "size": st.st_size,
+            "modified_at": datetime.fromtimestamp(st.st_mtime).isoformat(),
+        })
+    return {"ok": True, "directory": str(tdir), "files": files}
+
+
