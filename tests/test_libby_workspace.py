@@ -66,6 +66,9 @@ def ws_client(tmp_path, monkeypatch):
     monkeypatch.setenv("LIBBYHD_CMH_DIAGNOSTICS_DIR", str(tmp_path / "cmh_diag"))
     monkeypatch.setenv("LIBBYHD_MEDIA_VAULT_DIR", str(tmp_path / "media_vault"))
     monkeypatch.setenv("LIBBYHD_USB_BUNDLE_DIR", str(tmp_path / "usb_bundle"))
+    monkeypatch.setenv("LIBBYHD_AUDIO_PIPELINE_DIR", str(tmp_path / "audio_pipeline"))
+    monkeypatch.setenv("LIBBYHD_GDRIVE_AUDIO_DIR", str(tmp_path / "gdrive_audio"))
+    monkeypatch.setenv("LIBBYHD_GDRIVE_ROOT_DIR", str(tmp_path / "gdrive_root"))
     monkeypatch.setattr("routes.workspace_routes.SessionLocal", TestingSessionLocal)
     monkeypatch.setattr("routes.libbyhd_routes.SessionLocal", TestingSessionLocal)
     monkeypatch.setattr("services.libby_workspace._optional_llm_reply", lambda _s, _u: None)
@@ -331,12 +334,32 @@ def test_highrise_building_sme_taxonomy_archivist_and_auto_tagging(ws_client, tm
     cmh_dir.mkdir(parents=True, exist_ok=True)
     (cmh_dir / "scan_001.jpg").write_bytes(b"\xff\xd8\xff\xe0testjpg")
 
+    # Sample Otter.ai MP3 + iOS Audio Pipeline recording & transcript
+    ga_dir = tmp_path / "gdrive_audio"
+    ga_dir.mkdir(parents=True, exist_ok=True)
+    (ga_dir / "ODSP_Call_Review.mp3").write_bytes(b"ID3fakeaudio")
+    ap_ext = tmp_path / "audio_pipeline" / "01_extracted" / "MEDICAL"
+    ap_tx = tmp_path / "audio_pipeline" / "02_transcripts"
+    ap_ext.mkdir(parents=True, exist_ok=True)
+    ap_tx.mkdir(parents=True, exist_ok=True)
+    (ap_ext / "2026-03-03_Call_Heather_ODSP.m4a").write_bytes(b"fakem4a")
+    (ap_tx / "2026-03-03_Call_Heather_ODSP.txt").write_text("Discussed ODSP supports and accommodation letter.", encoding="utf-8")
+
     ing = ws_client.post("/api/libbyhd/highrise/ingest").json()
     assert ing["ok"] is True
     assert ing["toc_markdown_path"] == "00_HOME/MASTER_TOC.md"
     assert ing["counts"]["drive_files"] >= 5
     assert ing["counts"]["photos"] == 2
+    assert ing["counts"]["audio"] == 2
     assert ing["counts"]["videos"] == 1
+
+    # Verify audio streams on demand via /api/libbyhd/media/preview
+    toc_aud = ws_client.get("/api/libbyhd/toc", params={"source": "audio", "q": "ODSP_Call_Review"}).json()
+    assert toc_aud["summary"]["filtered_total"] == 1
+    assert toc_aud["items"][0]["floor_id"] == "F5"
+    aud_r = ws_client.get("/api/libbyhd/media/preview", params={"path": toc_aud["items"][0]["path"]})
+    assert aud_r.status_code == 200
+    assert aud_r.content == b"ID3fakeaudio"
 
     # Verify zero-copy ZIP photo streams on demand via /api/libbyhd/media/preview
     toc_p = ws_client.get("/api/libbyhd/toc", params={"source": "photo", "q": "Screenshot_ODSP"}).json()

@@ -33,8 +33,10 @@ from sqlalchemy import func, or_
 from core.database import LibbyCatalogItem, LibbyEvent, LibbyTriageItem, utcnow_naive
 from services.libby_agent_control import list_chat_transcripts
 from services.libby_media_ingest import (
+    get_audio_transcribe_status,
     get_photo_stage_status,
     get_usb_bundle_root,
+    scan_zero_copy_audio_sources,
     scan_zero_copy_media_sources,
 )
 from services.libby_workspace import (
@@ -554,7 +556,12 @@ def invalidate_highrise_cache() -> None:
 
 
 def get_ingest_status() -> Dict[str, Any]:
-    return {"ok": True, **_INGEST_STATE, "photo_ocr": get_photo_stage_status()}
+    return {
+        "ok": True,
+        **_INGEST_STATE,
+        "photo_ocr": get_photo_stage_status(),
+        "audio_transcribe": get_audio_transcribe_status(),
+    }
 
 
 def list_ai_team_skills() -> List[Dict[str, Any]]:
@@ -956,6 +963,7 @@ def _write_master_toc_markdown(
         f"- **Google Drive Folders:** `{summary['drive_folders']:,}`",
         f"- **Obsidian Vault Notes:** `{summary['obsidian_notes']:,}`",
         f"- **Indexed Photos, Screenshots & Diagnostic Scans:** `{summary['photos']:,}`",
+        f"- **Indexed Audio Recordings (iOS Voice Memos & Otter.ai):** `{summary.get('audio', 0):,}`",
         f"- **Indexed Videos (Cold Storage B2):** `{summary['videos']:,}`",
         f"- **Upper-Floor Active Items (PH · F7 → F1):** `{summary['upper_floors_count']:,}`",
         f"- **Basement & Cold Storage Items (B1 + B2):** `{summary['basement_count']:,}`",
@@ -1032,6 +1040,7 @@ def ingest_all_drive_and_vault(
                 "drive_folders": 0,
                 "obsidian_notes": 0,
                 "photos": 0,
+                "audio": 0,
                 "videos": 0,
                 "upper_floors_count": 0,
                 "basement_count": 0,
@@ -1199,6 +1208,43 @@ def ingest_all_drive_and_vault(
                     else:
                         counts["photos"] += 1
 
+                # 4. Zero-copy iOS Voice Memos (E:\ audio_pipeline) + Otter.ai / Consolidated Drive Audio
+                for a in scan_zero_copy_audio_sources():
+                    cls = classify_artifact(
+                        f"{a.get('category', '')} {a.get('transcript_snippet', '')}",
+                        filename=a["name"],
+                        folder="11_TRANSCRIPTS",
+                        rel_path=a["name"],
+                    )
+                    # Keep un-classified audio safely inside F3 Audio & Voice Evidence Cabinet (never lost in Sorting Desk!)
+                    if cls["floor_id"] == "F1":
+                        fl3, sp3 = _SPACE_MAP["f3_audio_cabinet"]
+                        cls["floor_id"] = fl3["id"]
+                        cls["floor_code"] = fl3["code"]
+                        cls["space_id"] = sp3["id"]
+                        cls["space_type"] = sp3["type"]
+                        cls["space_name"] = sp3["name"]
+                        cls["is_basement"] = False
+                    a_tags = list(cls["tags"])
+                    for t in ("audio", a.get("archive_kind", "audio").replace("_", "-"), "transcribed" if a.get("has_transcript") else "needs-transcript"):
+                        if t not in a_tags:
+                            a_tags.append(t)
+                    cls["tags"] = a_tags
+                    bucket_counts[a["top_bucket"]] += 1
+                    ext_counts[a["ext"]] += 1
+                    _add_row(
+                        source="audio",
+                        rel_path=a["rel_path"],
+                        name=a["name"],
+                        parent_dir=a["parent_dir"],
+                        top_bucket=a["top_bucket"],
+                        ext=a["ext"],
+                        size_bytes=a["size_bytes"],
+                        modified_at=a["modified_at"],
+                        cls=cls,
+                    )
+                    counts["audio"] += 1
+
             counts["total_items"] = len(rows)
 
             db.query(LibbyCatalogItem).delete(synchronize_session=False)
@@ -1275,10 +1321,10 @@ def query_master_toc(
     fl_map = {f: c for f, c in fl_rows}
     bkt_rows = (
         db.query(LibbyCatalogItem.top_bucket, func.count(LibbyCatalogItem.id))
-        .filter(LibbyCatalogItem.source.in_(["drive_file", "drive_folder", "photo", "video"]))
+        .filter(LibbyCatalogItem.source.in_(["drive_file", "drive_folder", "photo", "audio", "video"]))
         .group_by(LibbyCatalogItem.top_bucket)
         .order_by(func.count(LibbyCatalogItem.id).desc())
-        .limit(25)
+        .limit(28)
         .all()
     )
 
@@ -1361,6 +1407,7 @@ def query_master_toc(
             "drive_folders": src_map.get("drive_folder", 0),
             "obsidian_notes": src_map.get("obsidian_note", 0),
             "photos": src_map.get("photo", 0),
+            "audio": src_map.get("audio", 0),
             "videos": src_map.get("video", 0),
             "upper_floors_count": base_map.get(False, 0),
             "basement_count": base_map.get(True, 0),
@@ -1400,6 +1447,7 @@ def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
                 "drive_folder_count": 0,
                 "drive_count": 0,
                 "photo_count": 0,
+                "audio_count": 0,
                 "video_count": 0,
                 "event_count": 0,
                 "triage_count": 0,
@@ -1414,7 +1462,7 @@ def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
         .group_by(LibbyCatalogItem.space_id, LibbyCatalogItem.source)
         .all()
     )
-    total_notes = total_drive_files = total_drive_folders = total_photos = total_videos = 0
+    total_notes = total_drive_files = total_drive_folders = total_photos = total_audio = total_videos = 0
     for sid, src, cnt in grp:
         b = space_items.get(sid)
         if src == "obsidian_note":
@@ -1435,6 +1483,10 @@ def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
             total_photos += cnt
             if b:
                 b["photo_count"] += cnt
+        elif src == "audio":
+            total_audio += cnt
+            if b:
+                b["audio_count"] += cnt
         elif src == "video":
             total_videos += cnt
             if b:
@@ -1478,15 +1530,15 @@ def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
                     "top_bucket": row.top_bucket,
                     "tags": json.loads(row.tags_json or "[]")[:4],
                 })
-        if b["photo_count"] + b["video_count"] > 0:
+        if b["photo_count"] + b["audio_count"] + b["video_count"] > 0:
             m_rows = (
                 db.query(LibbyCatalogItem)
                 .filter(
                     LibbyCatalogItem.space_id == sid,
-                    LibbyCatalogItem.source.in_(["photo", "video"]),
+                    LibbyCatalogItem.source.in_(["audio", "photo", "video"]),
                 )
-                .order_by(LibbyCatalogItem.modified_at.desc(), LibbyCatalogItem.name.asc())
-                .limit(12)
+                .order_by(LibbyCatalogItem.source.asc(), LibbyCatalogItem.modified_at.desc())
+                .limit(14)
                 .all()
             )
             for row in m_rows:
@@ -1519,8 +1571,9 @@ def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
         "total_drive_files": total_drive_files,
         "total_drive_folders": total_drive_folders,
         "total_photos": total_photos,
+        "total_audio": total_audio,
         "total_videos": total_videos,
-        "total_indexed": total_notes + total_drive_files + total_drive_folders + total_photos + total_videos,
+        "total_indexed": total_notes + total_drive_files + total_drive_folders + total_photos + total_audio + total_videos,
         "cleanly_filed_notes": max(0, total_notes - needs_rev - dupes_cnt),
         "needs_review_notes": needs_rev,
         "duplicate_notes_quarantined": dupes_cnt,
@@ -1582,7 +1635,7 @@ def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
         floor_total = 0
         for sp in fl["spaces"]:
             b = space_items[sp["id"]]
-            total_items = b["note_count"] + b["drive_count"] + b["photo_count"] + b["video_count"] + b["event_count"] + b["triage_count"]
+            total_items = b["note_count"] + b["drive_count"] + b["photo_count"] + b["audio_count"] + b["video_count"] + b["event_count"] + b["triage_count"]
             if sp["id"] != "f1_master_toc":
                 floor_total += total_items
             spaces_out.append({
@@ -1593,6 +1646,7 @@ def build_highrise_directory(db, owner: Optional[str]) -> Dict[str, Any]:
                     "drive_files": b["drive_file_count"],
                     "drive_folders": b["drive_folder_count"],
                     "photos": b["photo_count"],
+                    "audio": b["audio_count"],
                     "videos": b["video_count"],
                     "events": b["event_count"],
                     "triage": b["triage_count"],

@@ -4,6 +4,14 @@ All notable changes made to the LibbyHD edition of Odysseus (`C:\Users\15192\fam
 
 ## 2026-11-30
 
+### Otter.ai & iOS Audio Recordings Workflow + Local `faster-whisper` Transcription Daemon
+- **Complete Audio Evidence Integration (`services/libby_media_ingest.py`, `services/libby_highrise.py`):**
+  - Zero-copy indexed all **`273` audio recordings** (`181` iOS Voice Memos/Calls from `E:\00_SYSTEM\openclaw\workspace\audio_pipeline`, `89` Otter.ai consolidated `.mp3`s from `G:\My Drive\AUDIO_EVIDENCE_CONSOLIDATED__PRESERVE_ORIGINALS`, and `3` loose `G:\My Drive` calls) into `libby_master_toc` (`33,358` total items) with on-demand browser playback (`▶ Play` via `/api/libbyhd/media/preview`) and `🎙 Audio & Otter.ai` filtering in the Front Desk Master TOC.
+  - Promoted all **`181` existing iOS audio transcripts** into canonical Obsidian notes (`11_TRANSCRIPTS/IOS_AUDIO/*.md`) following `99_META/AUDIO_TRANSCRIPT_ONTOLOGY.md` (with `[[wikilinks]]`, High-Rise floor/space tags, and mirrored to `E:\LibbyHD_USB_BUNDLE\00_OBSIDIAN_VAULT\11_TRANSCRIPTS\IOS_AUDIO\`).
+- **Resumable Local `faster-whisper` Transcription Worker (`scripts/transcribe_untranscribed_audio.py`):**
+  - Uses pre-installed `E:\00_SYSTEM\tools\whisper-env` (`faster-whisper` CPU `int8`, `BELOW_NORMAL_PRIORITY_CLASS`) to transcribe all `92` untranscribed Otter.ai & Drive audio files into `E:\LibbyHD_Media_Vault\audio_transcripts\` + Obsidian `11_TRANSCRIPTS/OTTER_AUDIO/*.md` with SHA-256 provenance and live progress in `audio_transcribe_progress.json`.
+  - Updated `/home` Front Desk UI (`static/libby/workspace.{html,js}`) and bumped SW cache (`static/sw.js`) to `odysseus-v1170-libbyhd-audio-otter`.
+
 ### Approved Merged High-Rise (`PH · F7 → B2`), Zero-Copy Google Photos & Tier-1 USB Bundle Exporter
 - **Approved 7-Floor + 2-Basement High-Rise (`services/libby_highrise.py`):**
   - Implemented `MERGED_HIGHRISE_BLUEPRINT.md`: `PH · F7` Penthouse/Binders, `F6` Paediatric Wing (strict Callum vs. Finnley separation), `F5` Advocacy/Benefits/Cost-Burden, `F4` Health/Kellsie Private HARD WALL/CMH Diagnostic Imaging, `F3` Records/Rogers/Audio/BlueBubbles (`871` contacts moved out of `01_PEOPLE`), `F2` Household/Food/Home Tech, `F1` Lobby/Front Desk Master TOC/Google Photos OCR Desk/`06_AI_TEAM` (loads all 10 authored SME skills live), `B1` Basement Vault (backups, dev junk, duplicates, `do_not_send`), and `B2` Deep Cold Storage (`E:\`).

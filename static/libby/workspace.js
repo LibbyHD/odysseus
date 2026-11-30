@@ -1049,6 +1049,7 @@ function renderHighRise() {
       `<span class="hr-stat-pill"><strong>${(st.total_drive_folders ?? 0).toLocaleString()}</strong> folders</span>`,
       `<span class="hr-stat-pill"><strong>${(st.total_notes ?? 0).toLocaleString()}</strong> Obsidian</span>`,
       `<span class="hr-stat-pill good"><strong>${(st.total_photos ?? 0).toLocaleString()}</strong> photos/scans</span>`,
+      `<span class="hr-stat-pill good"><strong>${(st.total_audio ?? 0).toLocaleString()}</strong> audio/Otter</span>`,
       `<span class="hr-stat-pill"><strong>${(st.total_videos ?? 0).toLocaleString()}</strong> videos (B2)</span>`,
       `<span class="hr-stat-pill warn"><strong>${(st.basement_total ?? 0).toLocaleString()}</strong> in B1/B2</span>`,
       `<span class="hr-stat-pill"><strong>${st.ai_team_skills_count ?? 0}</strong> AI Team SMEs</span>`,
@@ -1092,7 +1093,7 @@ function renderHighRise() {
       const m = SPACE_TYPE_META[sp.type] || { icon: '📁', label: sp.type };
       const cnt = sp.counts || {};
       const selCls = sp.id === state.hrSelectedSpaceId ? ' selected' : '';
-      const mediaBadge = (cnt.photos || 0) + (cnt.videos || 0) > 0 ? ` · ${((cnt.photos || 0) + (cnt.videos || 0)).toLocaleString()} media` : '';
+      const mediaBadge = (cnt.photos || 0) + (cnt.audio || 0) + (cnt.videos || 0) > 0 ? ` · ${((cnt.photos || 0) + (cnt.audio || 0) + (cnt.videos || 0)).toLocaleString()} media` : '';
       return `<button class="hr-space-card${selCls}" data-space-id="${esc(sp.id)}" data-floor-id="${esc(fl.id)}" data-libby-id="hr-space-${esc(sp.id)}">
         <div class="hr-space-top">
           <span class="hr-stype ${esc(sp.type)}">${m.icon} ${esc(m.label)}</span>
@@ -1196,11 +1197,11 @@ function renderHighRiseDrawer(fl, sp) {
     <div class="hr-item-list">${notesHtml}</div>
     <div class="hr-sec-label">Google Drive Files &amp; Folders (${(cnt.drive || 0).toLocaleString()})</div>
     <div class="hr-item-list">${driveHtml}</div>
-    ${(sp.media_items || []).length ? `<div class="hr-sec-label">Photos, Screenshots &amp; Scans (${((cnt.photos || 0) + (cnt.videos || 0)).toLocaleString()})</div>
+    ${(sp.media_items || []).length ? `<div class="hr-sec-label">Audio, Photos, Screenshots &amp; Scans (${((cnt.photos || 0) + (cnt.audio || 0) + (cnt.videos || 0)).toLocaleString()})</div>
       <div class="hr-item-list">${sp.media_items.map((mi) => `
         <div class="hr-item-row">
           <div class="hr-item-main hr-open-media" data-path="${esc(mi.path)}" data-src="${esc(mi.source)}">
-            <strong>${mi.source === 'video' ? '🎬' : '📸'} ${esc(mi.name)}</strong>
+            <strong>${mi.source === 'audio' ? '🎙' : mi.source === 'video' ? '🎬' : '📸'} ${esc(mi.name)}</strong>
             <div class="hr-item-meta">${esc(mi.modified_at || '')} · ${(mi.tags || []).map((t) => `#${t}`).join(' ')}</div>
           </div>
         </div>`).join('')}</div>` : ''}
@@ -1384,7 +1385,7 @@ async function loadMasterToc() {
     }
 
     const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b > 0 ? `${Math.max(1, Math.round(b / 1024))} KB` : '—');
-    const iconFor = (src) => (src === 'obsidian_note' ? '📝' : src === 'drive_folder' ? '📁' : src === 'photo' ? '📸' : src === 'video' ? '🎬' : '📄');
+    const iconFor = (src) => (src === 'obsidian_note' ? '📝' : src === 'drive_folder' ? '📁' : src === 'audio' ? '🎙' : src === 'photo' ? '📸' : src === 'video' ? '🎬' : '📄');
 
     if (wrap) {
       const rowsHtml = (res.items || []).map((it) => `
@@ -1394,16 +1395,16 @@ async function loadMasterToc() {
           <td><code>${esc(it.ext || it.source)}</code></td>
           <td>${fmtSize(it.size_bytes)}</td>
           <td>${(it.tags || []).slice(0, 3).map((t) => `<span class="hr-tag">#${esc(t)}</span>`).join('')}</td>
-          <td><button class="mini-btn toc-open-btn" data-src="${esc(it.source)}" data-path="${esc(it.path)}">Open</button></td>
+          <td><button class="mini-btn toc-open-btn" data-src="${esc(it.source)}" data-path="${esc(it.path)}">${it.source === 'audio' ? '▶ Play' : 'Open'}</button></td>
         </tr>`).join('');
       wrap.innerHTML = `<table class="toc-table">
-        <thead><tr><th>File / Folder / Note / Photo</th><th>Floor &amp; Space</th><th>Type</th><th>Size</th><th>Tags</th><th></th></tr></thead>
+        <thead><tr><th>File / Folder / Note / Audio / Photo</th><th>Floor &amp; Space</th><th>Type</th><th>Size</th><th>Tags</th><th></th></tr></thead>
         <tbody>${rowsHtml || '<tr><td colspan="6" class="muted">No items matched that filter.</td></tr>'}</tbody>
       </table>`;
       wrap.querySelectorAll('.toc-open-btn').forEach((btn) => btn.addEventListener('click', () => {
         if (btn.dataset.src === 'obsidian_note') openNote(btn.dataset.path);
         else if (btn.dataset.src === 'drive_folder') runOpenAction({ type: 'open_drive', path: btn.dataset.path, query: '' });
-        else if (btn.dataset.src === 'photo') window.open(`/api/libbyhd/media/preview?path=${encodeURIComponent(btn.dataset.path)}`, '_blank', 'noopener');
+        else if (btn.dataset.src === 'photo' || btn.dataset.src === 'audio') window.open(`/api/libbyhd/media/preview?path=${encodeURIComponent(btn.dataset.path)}`, '_blank', 'noopener');
         else if (btn.dataset.src === 'video') toast('Video archived in Cold Storage B2 (off-USB).');
         else runOpenAction({ type: 'preview_drive_file', path: btn.dataset.path });
       }));

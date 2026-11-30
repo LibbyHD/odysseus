@@ -31,11 +31,15 @@ logger = logging.getLogger(__name__)
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".heic", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv"}
+AUDIO_EXTS = {".m4a", ".mp3", ".wav", ".ogg", ".flac", ".aac", ".opus", ".amr", ".wma", ".mp4a"}
 MEDIA_EXTS = IMAGE_EXTS | VIDEO_EXTS
 
 DEFAULT_TAKEOUT_DIR = Path(r"G:\My Drive\Takeout")
 DEFAULT_ONEDRIVE_PICTURES = Path(r"C:\Users\15192\OneDrive\Pictures")
 DEFAULT_CMH_DIAGNOSTICS = Path(r"E:\CMH DIAGNOSTIC IMAGES")
+DEFAULT_AUDIO_PIPELINE_DIR = Path(r"E:\00_SYSTEM\openclaw\workspace\audio_pipeline")
+DEFAULT_GDRIVE_AUDIO_DIR = Path(r"G:\My Drive\AUDIO_EVIDENCE_CONSOLIDATED__PRESERVE_ORIGINALS")
+DEFAULT_GDRIVE_ROOT_DIR = Path(r"G:\My Drive")
 DEFAULT_MEDIA_VAULT_ROOT = Path(r"E:\LibbyHD_Media_Vault")
 DEFAULT_USB_BUNDLE_ROOT = Path(r"E:\LibbyHD_USB_BUNDLE")
 
@@ -77,6 +81,299 @@ def get_media_vault_root() -> Path:
 def get_usb_bundle_root() -> Path:
     env = os.getenv("LIBBYHD_USB_BUNDLE_DIR", "").strip()
     return Path(env) if env else DEFAULT_USB_BUNDLE_ROOT
+
+
+def get_audio_pipeline_dir() -> Path:
+    env = os.getenv("LIBBYHD_AUDIO_PIPELINE_DIR", "").strip()
+    return Path(env) if env else DEFAULT_AUDIO_PIPELINE_DIR
+
+
+def get_gdrive_audio_dir() -> Path:
+    env = os.getenv("LIBBYHD_GDRIVE_AUDIO_DIR", "").strip()
+    return Path(env) if env else DEFAULT_GDRIVE_AUDIO_DIR
+
+
+def get_gdrive_root_audio_dir() -> Path:
+    env = os.getenv("LIBBYHD_GDRIVE_ROOT_DIR", "").strip()
+    return Path(env) if env else DEFAULT_GDRIVE_ROOT_DIR
+
+
+def get_audio_transcribe_status() -> Dict[str, Any]:
+    prog = get_media_vault_root() / "audio_transcribe_progress.json"
+    if prog.exists():
+        try:
+            data = json.loads(prog.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {"ok": True, **data}
+        except Exception:
+            pass
+    return {"ok": True, "running": False, "status": "idle", "processed": 0, "total_target": 0}
+
+
+def _remap_audio_drive_path(raw_path: str, base_dir: Path) -> Optional[Path]:
+    """Remap legacy D:\\00_SYSTEM\\openclaw\\workspace\\audio_pipeline\\... paths to active E:\\ root."""
+    if not raw_path:
+        return None
+    norm = raw_path.replace("\\", "/")
+    marker = "audio_pipeline/"
+    idx = norm.lower().find(marker)
+    if idx >= 0:
+        sub = norm[idx + len(marker) :].lstrip("/")
+        cand = base_dir / sub
+        if cand.exists():
+            return cand
+    p = Path(raw_path)
+    return p if p.exists() else None
+
+
+def scan_zero_copy_audio_sources() -> List[Dict[str, Any]]:
+    """Zero-copy scan of ALL iOS Voice Memos (E:\\ audio_pipeline + 181 transcripts),
+    Otter.ai / Consolidated Drive Audio (G:\\My Drive\\AUDIO_EVIDENCE_CONSOLIDATED),
+    and loose G:\\My Drive audio recordings."""
+    records: List[Dict[str, Any]] = []
+
+    # 1. E:\00_SYSTEM\openclaw\workspace\audio_pipeline (181 iOS .m4a + 181 paired transcripts!)
+    ap = get_audio_pipeline_dir()
+    if ap.exists():
+        idx_map: Dict[str, Dict[str, Any]] = {}
+        idx_file = ap / "MASTER_TRANSCRIPT_INDEX.json"
+        if idx_file.exists():
+            try:
+                raw_idx = json.loads(idx_file.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(raw_idx, list):
+                    for item in raw_idx:
+                        ep = str(item.get("extracted_path") or "")
+                        if ep:
+                            idx_map[Path(ep.replace("\\", "/")).name.lower()] = item
+            except Exception as exc:
+                logger.debug("audio_pipeline index read note: %s", exc)
+
+        ext_root = ap / "01_extracted"
+        if ext_root.exists():
+            for root, dirs, files in os.walk(ext_root):
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                for f in files:
+                    ext = Path(f).suffix.lower()
+                    if ext not in AUDIO_EXTS:
+                        continue
+                    full = Path(root) / f
+                    try:
+                        rel_sub = full.relative_to(ext_root).as_posix()
+                        st = full.stat()
+                        sz = st.st_size
+                        mtime = datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")
+                    except Exception:
+                        continue
+                    meta = idx_map.get(f.lower(), {})
+                    tx_snippet = ""
+                    tx_path = _remap_audio_drive_path(str(meta.get("transcript_path") or ""), ap)
+                    if not tx_path:
+                        cand_tx = ap / "02_transcripts" / f"{Path(f).stem}.txt"
+                        if cand_tx.exists():
+                            tx_path = cand_tx
+                    if tx_path and tx_path.is_file():
+                        try:
+                            tx_snippet = tx_path.read_text(encoding="utf-8", errors="replace")[:900]
+                        except Exception:
+                            pass
+                    category = str(meta.get("category") or Path(rel_sub).parts[0] if "/" in rel_sub else "IOS_AUDIO")
+                    records.append({
+                        "source": "audio",
+                        "rel_path": f"audio_e::{rel_sub}",
+                        "name": f,
+                        "parent_dir": f"iOS_Audio_Pipeline/{category}",
+                        "top_bucket": "iOS_Audio_Pipeline",
+                        "ext": ext,
+                        "size_bytes": int(sz or 0),
+                        "modified_at": f"{meta.get('date')}T{meta.get('time')}:00" if meta.get("date") and meta.get("time") else mtime,
+                        "audio_id": str(meta.get("id") or ""),
+                        "duration_fmt": str(meta.get("duration_fmt") or ""),
+                        "category": category,
+                        "has_transcript": bool(tx_path and tx_path.is_file()),
+                        "transcript_snippet": tx_snippet,
+                        "archive_kind": "ios_audio_pipeline",
+                    })
+
+    # 2. G:\My Drive\AUDIO_EVIDENCE_CONSOLIDATED__PRESERVE_ORIGINALS (89 Otter.ai / Meeting .mp3s)
+    ga = get_gdrive_audio_dir()
+    if ga.exists():
+        tx_vault = get_media_vault_root() / "audio_transcripts"
+        for root, dirs, files in os.walk(ga):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            for f in files:
+                ext = Path(f).suffix.lower()
+                if ext not in AUDIO_EXTS:
+                    continue
+                full = Path(root) / f
+                try:
+                    rel_sub = full.relative_to(ga).as_posix()
+                    st = full.stat()
+                    sz = st.st_size
+                    mtime = datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")
+                except Exception:
+                    continue
+                # Check if our Whisper worker already transcribed it
+                stem_safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in Path(f).stem)[:56]
+                tx_snippet = ""
+                has_tx = False
+                if tx_vault.exists():
+                    matches = list(tx_vault.glob(f"*_{stem_safe}.json"))
+                    if matches:
+                        has_tx = True
+                        try:
+                            jd = json.loads(matches[0].read_text(encoding="utf-8", errors="replace"))
+                            tx_snippet = str(jd.get("text") or "")[:900]
+                        except Exception:
+                            pass
+                records.append({
+                    "source": "audio",
+                    "rel_path": f"audio_g::{rel_sub}",
+                    "name": f,
+                    "parent_dir": "Otter_Audio_Evidence",
+                    "top_bucket": "Otter_Audio_Evidence",
+                    "ext": ext,
+                    "size_bytes": int(sz or 0),
+                    "modified_at": mtime,
+                    "audio_id": "",
+                    "duration_fmt": "",
+                    "category": "OTTER_AUDIO",
+                    "has_transcript": has_tx,
+                    "transcript_snippet": tx_snippet,
+                    "archive_kind": "otter_audio_evidence",
+                })
+
+    # 3. Loose audio calls at root of G:\My Drive (e.g. Call with Jimmy Hewak.m4a, ODSP Review.mp3)
+    gr = get_gdrive_root_audio_dir()
+    if gr.exists():
+        try:
+            for entry in gr.iterdir():
+                if not entry.is_file() or entry.suffix.lower() not in AUDIO_EXTS:
+                    continue
+                try:
+                    st = entry.stat()
+                    sz = st.st_size
+                    mtime = datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")
+                except Exception:
+                    continue
+                records.append({
+                    "source": "audio",
+                    "rel_path": f"audio_groot::{entry.name}",
+                    "name": entry.name,
+                    "parent_dir": "GDrive_Root_Audio",
+                    "top_bucket": "GDrive_Root_Audio",
+                    "ext": entry.suffix.lower(),
+                    "size_bytes": int(sz or 0),
+                    "modified_at": mtime,
+                    "audio_id": "",
+                    "duration_fmt": "",
+                    "category": "DRIVE_AUDIO",
+                    "has_transcript": False,
+                    "transcript_snippet": "",
+                    "archive_kind": "gdrive_root_audio",
+                })
+        except Exception as exc:
+            logger.debug("GDrive root audio scan note: %s", exc)
+
+    return records
+
+
+def sync_audio_pipeline_transcripts_to_obsidian() -> Dict[str, Any]:
+    """Promote all 181 existing iOS audio_pipeline .txt transcripts into canonical
+    Obsidian notes (`11_TRANSCRIPTS/IOS_AUDIO/*.md`) following 99_META/AUDIO_TRANSCRIPT_ONTOLOGY.md
+    (idempotent — skips existing files, never duplicates audio bytes)."""
+    from services.libby_highrise import classify_artifact
+    from services.libby_workspace import _invalidate_vault_cache, get_knowledge_graph_dir
+
+    ap = get_audio_pipeline_dir()
+    vault = get_knowledge_graph_dir()
+    if not ap.exists() or not vault:
+        return {"ok": True, "created": 0, "skipped": 0, "total": 0}
+
+    out_dir = vault / "11_TRANSCRIPTS" / "IOS_AUDIO"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    idx_by_stem: Dict[str, Dict[str, Any]] = {}
+    idx_file = ap / "MASTER_TRANSCRIPT_INDEX.json"
+    if idx_file.exists():
+        try:
+            raw_idx = json.loads(idx_file.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(raw_idx, list):
+                for item in raw_idx:
+                    tp = str(item.get("transcript_path") or "")
+                    if tp:
+                        idx_by_stem[Path(tp.replace("\\", "/")).stem.lower()] = item
+        except Exception:
+            pass
+
+    tx_dir = ap / "02_transcripts"
+    if not tx_dir.exists():
+        return {"ok": True, "created": 0, "skipped": 0, "total": 0}
+
+    created = 0
+    skipped = 0
+    for txt_file in sorted(tx_dir.glob("*.txt")):
+        safe_name = "".join(c if c.isalnum() or c in " ._-()" else "_" for c in txt_file.stem).strip()[:120]
+        dest = out_dir / f"{safe_name}.md"
+        if dest.exists():
+            skipped += 1
+            continue
+        try:
+            body = txt_file.read_text(encoding="utf-8", errors="replace").strip()
+        except Exception:
+            continue
+        meta = idx_by_stem.get(txt_file.stem.lower(), {})
+        title = str(meta.get("title") or txt_file.stem)
+        category = str(meta.get("category") or "IOS_AUDIO")
+        cls = classify_artifact(f"{title} {category} {body[:2000]}", filename=title, folder="11_TRANSCRIPTS", rel_path=f"11_TRANSCRIPTS/IOS_AUDIO/{safe_name}.md")
+        tags = sorted(set(["audio", "transcript", "ios-voice-memo"] + cls["tags"]))
+        # Generate clean wikilinks for durable entities (Rule from AUDIO_TRANSCRIPT_ONTOLOGY.md)
+        low_b = f"{title} {body[:3000]}".lower()
+        links = []
+        if "finnley" in low_b or "svt" in low_b:
+            links.append("[[Finnley SVT]]")
+        if "odsp" in low_b or "mccss" in low_b or "traverse" in low_b:
+            links.append("[[ODSP and Disability Supports]]")
+        if "rogers" in low_b:
+            links.append("[[Rogers Dispute]]")
+        if "formula" in low_b or "hespeler" in low_b:
+            links.append("[[Twin Formula Supply Chain]]")
+        if "kellsie" in low_b:
+            links.append("[[Kellsie Hnatejko]]")
+        if "matthew" in low_b or "ostomy" in low_b:
+            links.append("[[Matthew Herbert]]")
+
+        rec_at = f"{meta.get('date', '')} {meta.get('time', '')}".strip() or "unknown"
+        md_lines = [
+            "---",
+            f"audio_id: {meta.get('id') or safe_name[:32]}",
+            "source_app: Voice Memos / iOS Audio",
+            f"recorded_at: \"{rec_at}\"",
+            f"duration: \"{meta.get('duration_fmt') or ''}\"",
+            "transcript_status: complete",
+            "audio_status: preserved",
+            f"category: {category}",
+            f"highrise_floor: {cls['floor_id']}",
+            f"highrise_space: {cls['space_id']}",
+            f"tags: [{', '.join(tags[:10])}]",
+            "source_of_truth: audio_original_on_E_drive",
+            "---",
+            f"# {title}",
+            "",
+            f"- **Audio ID:** `{meta.get('id') or 'IOS-AUDIO'}` · **Recorded:** `{rec_at}` · **Duration:** `{meta.get('duration_fmt') or 'n/a'}` · **High-Rise Filing:** `{cls['floor_code']} · {cls['space_name']}`",
+            f"- **Linked Entities:** {' · '.join(links) if links else '[[Records and Advocacy]]'}",
+            "- **Evidence Rule:** Transcript is derivative; original `.m4a` audio preserved in `E:\\00_SYSTEM\\openclaw\\workspace\\audio_pipeline\\01_extracted\\`.",
+            "",
+            "## Transcript",
+            "",
+            body or "_(Empty transcript)_",
+            "",
+        ]
+        dest.write_text("\n".join(md_lines), encoding="utf-8")
+        created += 1
+
+    if created > 0:
+        _invalidate_vault_cache()
+    return {"ok": True, "created": created, "skipped": skipped, "total": created + skipped}
 
 
 def get_photo_stage_status() -> Dict[str, Any]:
@@ -231,6 +528,12 @@ def read_media_bytes_safe(virtual_path: str) -> Tuple[bytes, str, str]:
             ".gif": "image/gif",
             ".bmp": "image/bmp",
             ".heic": "image/heic",
+            ".m4a": "audio/mp4",
+            ".mp4a": "audio/mp4",
+            ".mp3": "audio/mpeg",
+            ".wav": "audio/wav",
+            ".ogg": "audio/ogg",
+            ".aac": "audio/aac",
         }.get(ext, "application/octet-stream")
 
     if vp.startswith("zip::"):
@@ -274,6 +577,36 @@ def read_media_bytes_safe(virtual_path: str) -> Tuple[bytes, str, str]:
             raise ValueError("Path escapes Media Vault root.")
         if not target.is_file():
             raise FileNotFoundError(f"File not found: {rel}")
+        return target.read_bytes(), _ctype(target.name), target.name
+
+    if vp.startswith("audio_e::"):
+        rel = vp[len("audio_e::") :].lstrip("/\\")
+        base = (get_audio_pipeline_dir() / "01_extracted").resolve()
+        target = (base / rel).resolve()
+        if base != target and base not in target.parents:
+            raise ValueError("Path escapes audio_pipeline root.")
+        if not target.is_file():
+            raise FileNotFoundError(f"Audio not found: {rel}")
+        return target.read_bytes(), _ctype(target.name), target.name
+
+    if vp.startswith("audio_g::"):
+        rel = vp[len("audio_g::") :].lstrip("/\\")
+        base = get_gdrive_audio_dir().resolve()
+        target = (base / rel).resolve()
+        if base != target and base not in target.parents:
+            raise ValueError("Path escapes GDrive audio root.")
+        if not target.is_file():
+            raise FileNotFoundError(f"Audio not found: {rel}")
+        return target.read_bytes(), _ctype(target.name), target.name
+
+    if vp.startswith("audio_groot::"):
+        fname = Path(vp[len("audio_groot::") :]).name
+        base = get_gdrive_root_audio_dir().resolve()
+        target = (base / fname).resolve()
+        if target.parent != base or target.suffix.lower() not in AUDIO_EXTS:
+            raise ValueError("Invalid root audio path.")
+        if not target.is_file():
+            raise FileNotFoundError(f"Audio not found: {fname}")
         return target.read_bytes(), _ctype(target.name), target.name
 
     raise ValueError("Unsupported virtual media prefix.")
