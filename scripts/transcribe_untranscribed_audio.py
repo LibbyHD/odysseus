@@ -144,9 +144,12 @@ def run_transcribe_pass(model_size: str = "base", limit: int = 0) -> Dict[str, A
         "finished_at": None,
     }
     _write_progress(progress_file, state)
-    logger.info("Loading faster-whisper model '%s' (CPU int8) for %d audio files…", model_size, len(targets))
+    logger.info("Loading faster-whisper model '%s' (CPU int8, local offline cache) for %d audio files…", model_size, len(targets))
 
-    model = WhisperModel(model_size, device="cpu", compute_type="int8", cpu_threads=4)
+    try:
+        model = WhisperModel(model_size, device="cpu", compute_type="int8", cpu_threads=4, local_files_only=True)
+    except Exception:
+        model = WhisperModel(model_size, device="cpu", compute_type="int8", cpu_threads=4)
     state["status"] = "transcribing"
     _write_progress(progress_file, state)
 
