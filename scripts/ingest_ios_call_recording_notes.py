@@ -31,7 +31,7 @@ NOTES_DIR = GUEST_DIR / "Notes"
 VOICE_MEMOS_DIR = GUEST_DIR / "Voice Memos"
 CALL_HISTORY_CSV = GUEST_DIR / "Call History" / "Call History - 2026-05-19 15 19 02.csv"
 
-VAULT_DIR = Path(r"C:\Users\15192\familyos\FAMILYOS_KNOWLEDGE_GRAPH")
+VAULT_DIR = Path(r"C:\Users\15192\familyos\libby\data\personal_docs\MyDrive_docs\FAMILYOS_KNOWLEDGE_GRAPH")
 OUT_VAULT_NOTES = VAULT_DIR / "11_TRANSCRIPTS" / "IOS_CALL_NOTES"
 USB_VAULT_NOTES = Path(r"E:\LibbyHD_USB_BUNDLE\00_OBSIDIAN_VAULT\11_TRANSCRIPTS\IOS_CALL_NOTES")
 
@@ -188,10 +188,17 @@ def run_ingest():
 
             # Enforce SOUL.md boundaries:
             # If Kellsie, route strictly to F4 Kellsie Private
-            if "kellsie" in title.lower() or "kellsie" in contact_name.lower():
+            is_kellsie_private = (
+                "kellsie" in title.lower()
+                or "kellsie" in contact_name.lower()
+                or cls.get("space_id") == "f4_kellsie_office"
+                or cls.get("person_id") == "USER-002"
+            )
+            if is_kellsie_private:
                 cls["floor_id"] = "F4"
-                cls["floor_code"] = "F4 · HEALTH & PRIVATE"
-                cls["space_id"] = "sp_f4_kellsie_private"
+                cls["floor_code"] = "F4"
+                cls["space_id"] = "f4_kellsie_office"
+                cls["space_type"] = "office"
                 cls["space_name"] = "Kellsie Private & Care Relief Suite"
                 cls["room_id"] = "kellsie_private_wall"
                 cls["person_id"] = "USER-002"
@@ -240,11 +247,12 @@ def run_ingest():
             out_md = OUT_VAULT_NOTES / safe_fname
             out_md.write_text(md_text, encoding="utf-8")
 
-            # Mirror to USB bundle
-            try:
-                (USB_VAULT_NOTES / safe_fname).write_text(md_text, encoding="utf-8")
-            except Exception:
-                pass
+            # Mirror to USB bundle (STRICTLY excluding Kellsie Private Suite per SOUL.md)
+            if not is_kellsie_private:
+                try:
+                    (USB_VAULT_NOTES / safe_fname).write_text(md_text, encoding="utf-8")
+                except Exception:
+                    pass
 
             # Ingest into LibbyCatalogItem
             rel_key = f"ios:note::{tf.relative_to(NOTES_DIR)}"
@@ -326,11 +334,11 @@ def run_ingest():
                         ext=".m4a",
                         size_bytes=len(vm_bytes),
                         floor_id="F3",
-                        floor_code="F3 · COMMS & RECORDS",
-                        space_id="sp_f3_audio_evidence",
-                        space_type="file_cabinet",
+                        floor_code="F3",
+                        space_id="f3_audio_cabinet",
+                        space_type="cabinet",
                         space_name="Audio & Voice Evidence File Cabinet",
-                        room_id="audio_evidence",
+                        room_id="records_disputes",
                         person_id="HOUSEHOLD",
                         tags_json=json.dumps(["audio", "voice-memo", "ios", "m4a"]),
                         is_basement=False,

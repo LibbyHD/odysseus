@@ -911,16 +911,16 @@ def _start_background_vector_sync() -> None:
         _INGEST_STATE["vector_status"] = "indexing"
         _INGEST_STATE["vector_message"] = "Syncing Google Drive documents into ChromaDB VectorRAG…"
         try:
-            from src.rag_vector import get_vector_rag
+            from src.rag_singleton import get_rag_manager
 
-            vrag = get_vector_rag()
+            vrag = get_rag_manager()
             if not vrag or not vrag.healthy:
                 _INGEST_STATE["vector_status"] = "skipped"
                 _INGEST_STATE["vector_message"] = "ChromaDB VectorRAG unavailable; SQLite Master TOC is fully indexed."
                 return
             drive = get_drive_root()
             target_dir = str(drive.parent) if drive else "data/personal_docs"
-            res = vrag.index_personal_documents(target_dir, force=False)
+            res = vrag.index_personal_documents(target_dir)
             _INGEST_STATE["vector_status"] = "complete"
             _INGEST_STATE["vector_message"] = f"VectorRAG synced ({res})"
         except Exception as exc:
