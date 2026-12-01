@@ -95,8 +95,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
         # Tool render endpoints
         is_tool_render = path.startswith("/api/tools/") and path.endswith("/render")
-        # Document library PDF preview endpoint
-        is_document_pdf_preview = path.startswith("/api/document/") and path.endswith("/render-pdf")
+        # Document library PDF preview endpoint (plus LibbyHD workspace Drive PDF/media previews)
+        is_document_pdf_preview = (
+            (path.startswith("/api/document/") and path.endswith("/render-pdf"))
+            or path in {"/api/libbyhd/drive/raw", "/api/libbyhd/media/preview"}
+        )
+        # Same-origin embeddable Libby workspace sub-views (/gallery, /libbyhd)
+        is_sameorigin_app_embed = path in {"/gallery", "/libbyhd"}
         # Visual report pages are self-contained HTML — need inline scripts + external images
         is_report = path.startswith("/api/research/report/")
 
@@ -131,13 +136,14 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "frame-ancestors 'self'"
             )
         else:
-            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["X-Frame-Options"] = "SAMEORIGIN" if is_sameorigin_app_embed else "DENY"
             # NOTE: `style-src 'unsafe-inline'` is intentionally retained.
             # `static/index.html` and `static/login.html` ship inline <style>
             # blocks, and several JS modules build runtime `style=""` attrs.
             # Migrating to nonce-only requires templating the HTML files +
             # auditing every JS-set style attribute. Since inline styles
             # don't execute script, the residual risk is visual-only.
+            frame_anc = "'self'" if is_sameorigin_app_embed else "'none'"
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; "
                 f"script-src 'self' 'nonce-{nonce}' https://cdn.jsdelivr.net; "
@@ -147,6 +153,6 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "media-src 'self' blob:; "
                 "connect-src 'self'; "
                 "frame-src 'self'; "
-                "frame-ancestors 'none'"
+                f"frame-ancestors {frame_anc}"
             )
         return response
