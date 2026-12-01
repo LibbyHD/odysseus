@@ -1186,4 +1186,135 @@ def setup_libbyhd_routes() -> APIRouter:
         finally:
             db.close()
 
+    @router.get("/forum-context")
+    def libbyhd_forum_context_ping(request: Request):
+        """Lightweight auth & status check for unified Forum + Vault overlay."""
+        user = _caller(request)
+        return {"ok": True, "linked": True, "user": user or "matthew"}
+
+    @router.post("/forum-context")
+    async def libbyhd_forum_context(request: Request):
+        """Unified read-only Vault context lookup (VectorRAG + 9,731 OCR screenshots +
+        Obsidian Knowledge Graph) for the Backroom Forum Libby overlay."""
+        user = _caller(request)
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        query = str(payload.get("query") or "").strip()
+        thread_title = str(payload.get("thread_title") or "").strip()
+        search_q = query if len(query) >= 4 else f"{query} {thread_title}".strip()
+        if not search_q:
+            return {"ok": True, "linked": True, "vault_context": "", "hits": []}
+
+        allow_kellsie = "kellsie" in search_q.lower()
+        hits: List[Dict[str, str]] = []
+        blocks: List[str] = []
+
+        def _is_kellsie_private(text: str) -> bool:
+            low = (text or "").lower()
+            return ("f4_kellsie_office" in low) or ("kellsie_private" in low) or ("kellsie private" in low)
+
+        # 1. ChromaDB VectorRAG (87k+ personal docs, Obsidian, Otter, iPhone Calls & Messages)
+        try:
+            from src.rag_singleton import get_rag_manager
+            rag = get_rag_manager()
+            if rag is not None:
+                rag_hits = rag.search(search_q, top_k=6, owner=user or "matthew") or []
+                for rh in rag_hits:
+                    src = str(rh.get("source") or rh.get("title") or rh.get("doc_id") or "Vault")
+                    snippet = str(rh.get("text") or rh.get("content") or "").strip()
+                    if not snippet:
+                        continue
+                    if not allow_kellsie and (_is_kellsie_private(src) or _is_kellsie_private(snippet[:180])):
+                        continue
+                    clean_snip = " ".join(snippet.split())[:340]
+                    blocks.append(f"[Vault RAG | {src}] {clean_snip}")
+                    hits.append({
+                        "source": "Vault RAG",
+                        "title": Path(src).name if ("\\" in src or "/" in src) else src[:70],
+                        "snippet": clean_snip[:140],
+                        "url": "https://libby.libbyhd.org/library",
+                    })
+        except Exception as exc:
+            logger.debug("forum-context RAG lookup skipped: %s", exc)
+
+        # 2. OCR Screenshots (9,731 indexed GalleryImage rows)
+        db = SessionLocal()
+        try:
+            import re as _re
+            stop = {
+                "what", "when", "where", "which", "about", "this", "that", "with", "from",
+                "have", "does", "there", "their", "them", "they", "post", "thread", "forum",
+                "todo", "list", "recap", "summary", "summarize", "reply", "draft", "please",
+                "libby", "boards", "board", "check", "vault", "make", "create",
+            }
+            terms = [t for t in _re.findall(r"[a-zA-Z0-9]{3,}", search_q.lower()) if t not in stop][:4]
+            if terms:
+                from sqlalchemy import or_
+                q_img = db.query(GalleryImage).filter(GalleryImage.owner.in_(("admin", "matthew")))
+                if not allow_kellsie:
+                    q_img = q_img.filter(~GalleryImage.tags.ilike("%kellsie%"))
+                conds = []
+                for t in terms:
+                    like = f"%{t}%"
+                    conds.append(GalleryImage.caption.ilike(like))
+                    conds.append(GalleryImage.tags.ilike(like))
+                    conds.append(GalleryImage.prompt.ilike(like))
+                rows = q_img.filter(or_(*conds)).order_by(GalleryImage.created_at.desc()).limit(4).all()
+                for row in rows:
+                    txt = (row.caption or row.prompt or "").strip()
+                    if not txt:
+                        continue
+                    if not allow_kellsie and _is_kellsie_private(txt[:200]):
+                        continue
+                    clean_ocr = " ".join(txt.split())[:260]
+                    blocks.append(f"[Photo OCR | {row.tags or row.filename}] {clean_ocr}")
+                    hits.append({
+                        "source": "Photo OCR",
+                        "title": (row.filename or "Screenshot")[:60],
+                        "snippet": clean_ocr[:140],
+                        "url": "https://libby.libbyhd.org/gallery",
+                    })
+        except Exception as exc:
+            logger.debug("forum-context OCR lookup skipped: %s", exc)
+        finally:
+            db.close()
+
+        # 3. Obsidian Knowledge Graph search
+        try:
+            kg_hits = search_knowledge_graph(search_q, limit=4) or []
+            for kh in kg_hits:
+                title = str(kh.get("title") or kh.get("path") or "Knowledge Note")
+                snip = str(kh.get("snippet") or kh.get("excerpt") or "").strip()
+                if not allow_kellsie and (_is_kellsie_private(title) or _is_kellsie_private(snip)):
+                    continue
+                if snip:
+                    clean_kg = " ".join(snip.split())[:260]
+                    blocks.append(f"[Obsidian Note | {title}] {clean_kg}")
+                    hits.append({
+                        "source": "Obsidian",
+                        "title": title[:65],
+                        "snippet": clean_kg[:140],
+                        "url": "https://libby.libbyhd.org/workspace",
+                    })
+        except Exception as exc:
+            logger.debug("forum-context KG lookup skipped: %s", exc)
+
+        # Dedupe hits by title and cap total context cleanly
+        seen_t = set()
+        dedup_hits = []
+        for h in hits:
+            k = (h["source"], h["title"])
+            if k not in seen_t:
+                seen_t.add(k)
+                dedup_hits.append(h)
+        vault_context = "\n".join(blocks[:10])[:4200]
+        return {
+            "ok": True,
+            "linked": True,
+            "vault_context": vault_context,
+            "hits": dedup_hits[:5],
+        }
+
     return router
