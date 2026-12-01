@@ -1,0 +1,40 @@
+# Oracle Cloud Always Free (ARM64 / Ampere A1.Flex) compose for Libby / Odysseus
+# Strictly localhost-bound (zero public ports) — exposed only through Cloudflare Tunnel + Access.
+services:
+  libby:
+    build: .
+    container_name: libby-core
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${APP_PORT:-7000}:7000"
+    env_file:
+      - ./config/secrets.env
+    environment:
+      - APP_PORT=7000
+      - AUTH_ENABLED=true
+      - LOCALHOST_BYPASS=false
+      - CHROMADB_HOST=chromadb
+      - CHROMADB_PORT=8000
+      - DATABASE_URL=sqlite:///./data/app.db
+    volumes:
+      - ./data:/app/data:z
+      - ./logs:/app/logs:z
+    depends_on:
+      - chromadb
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7000/login"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  chromadb:
+    image: chromadb/chroma:latest
+    container_name: libby-chromadb
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8100:8000"
+    volumes:
+      - ./data/chroma:/chroma/chroma:z
+    environment:
+      - ANONYMIZED_TELEMETRY=FALSE
+      - IS_PERSISTENT=TRUE
