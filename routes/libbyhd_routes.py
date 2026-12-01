@@ -1186,17 +1186,25 @@ def setup_libbyhd_routes() -> APIRouter:
         finally:
             db.close()
 
+    def _caller_or_bridge(request: Request) -> Optional[str]:
+        import hmac, os
+        expected = (os.environ.get("LIBBY_BRIDGE_KEY") or "").strip()
+        provided = (request.headers.get("X-Libby-Bridge-Key") or "").strip()
+        if expected and provided and hmac.compare_digest(expected, provided):
+            return "matthew"
+        return _caller(request)
+
     @router.get("/forum-context")
     def libbyhd_forum_context_ping(request: Request):
         """Lightweight auth & status check for unified Forum + Vault overlay."""
-        user = _caller(request)
+        user = _caller_or_bridge(request)
         return {"ok": True, "linked": True, "user": user or "matthew"}
 
     @router.post("/forum-context")
     async def libbyhd_forum_context(request: Request):
-        """Unified read-only Vault context lookup (VectorRAG + 9,731 OCR screenshots +
-        Obsidian Knowledge Graph) for the Backroom Forum Libby overlay."""
-        user = _caller(request)
+        """Unified read-only Vault context lookup (VectorRAG + 220 living Documents +
+        9,731 OCR screenshots + Obsidian Knowledge Graph + Calendar) for the Backroom Forum."""
+        user = _caller_or_bridge(request)
         try:
             payload = await request.json()
         except Exception:
@@ -1215,6 +1223,16 @@ def setup_libbyhd_routes() -> APIRouter:
             low = (text or "").lower()
             return ("f4_kellsie_office" in low) or ("kellsie_private" in low) or ("kellsie private" in low)
 
+        import re as _re
+        stop = {
+            "what", "when", "where", "which", "about", "this", "that", "with", "from",
+            "have", "does", "there", "their", "them", "they", "post", "thread", "forum",
+            "todo", "list", "recap", "summary", "summarize", "reply", "draft", "please",
+            "libby", "boards", "board", "check", "vault", "make", "create", "other",
+            "week", "meeting", "last", "coming", "your", "mine", "into", "just",
+        }
+        terms = [t for t in _re.findall(r"[a-zA-Z0-9]{3,}", search_q.lower()) if t not in stop][:5]
+
         # 1. ChromaDB VectorRAG (87k+ personal docs, Obsidian, Otter, iPhone Calls & Messages)
         try:
             from src.rag_singleton import get_rag_manager
@@ -1228,7 +1246,7 @@ def setup_libbyhd_routes() -> APIRouter:
                         continue
                     if not allow_kellsie and (_is_kellsie_private(src) or _is_kellsie_private(snippet[:180])):
                         continue
-                    clean_snip = " ".join(snippet.split())[:340]
+                    clean_snip = " ".join(snippet.split())[:380]
                     blocks.append(f"[Vault RAG | {src}] {clean_snip}")
                     hits.append({
                         "source": "Vault RAG",
@@ -1239,19 +1257,64 @@ def setup_libbyhd_routes() -> APIRouter:
         except Exception as exc:
             logger.debug("forum-context RAG lookup skipped: %s", exc)
 
-        # 2. OCR Screenshots (9,731 indexed GalleryImage rows)
+        # 2. Living Documents (Otter.ai transcripts, iOS Call Notes, Cases) + Calendar + OCR Screenshots
         db = SessionLocal()
         try:
-            import re as _re
-            stop = {
-                "what", "when", "where", "which", "about", "this", "that", "with", "from",
-                "have", "does", "there", "their", "them", "they", "post", "thread", "forum",
-                "todo", "list", "recap", "summary", "summarize", "reply", "draft", "please",
-                "libby", "boards", "board", "check", "vault", "make", "create",
-            }
-            terms = [t for t in _re.findall(r"[a-zA-Z0-9]{3,}", search_q.lower()) if t not in stop][:4]
             if terms:
-                from sqlalchemy import or_
+                from sqlalchemy import or_, text as _sqlt
+                # 2a. Living Document Library exact keyword search (great for Otter/HHS/names)
+                try:
+                    doc_conds = " OR ".join([f"(lower(title) LIKE :t{i} OR lower(current_content) LIKE :t{i})" for i in range(len(terms))])
+                    params = {f"t{i}": f"%{t}%" for i, t in enumerate(terms)}
+                    doc_rows = db.execute(
+                        _sqlt(f"SELECT id, title, current_content FROM documents WHERE is_active=1 AND ({doc_conds}) ORDER BY updated_at DESC LIMIT 5"),
+                        params,
+                    ).fetchall()
+                    for did, dtitle, dbody in doc_rows:
+                        dtitle_s = str(dtitle or "Document")
+                        dbody_s = str(dbody or "")
+                        if not allow_kellsie and (_is_kellsie_private(dtitle_s) or _is_kellsie_private(dbody_s[:240])):
+                            continue
+                        # Find best matching window around first matched term
+                        low_b = dbody_s.lower()
+                        pos = 0
+                        for t in terms:
+                            idx = low_b.find(t)
+                            if idx >= 0:
+                                pos = max(0, idx - 120)
+                                break
+                        clean_doc = " ".join(dbody_s[pos:pos + 420].split())[:380]
+                        blocks.append(f"[Vault Doc | {dtitle_s}] {clean_doc}")
+                        hits.append({
+                            "source": "Document",
+                            "title": dtitle_s[:65],
+                            "snippet": clean_doc[:140],
+                            "url": "https://libby.libbyhd.org/library",
+                        })
+                except Exception as exc:
+                    logger.debug("forum-context documents lookup skipped: %s", exc)
+
+                # 2b. Calendar events
+                try:
+                    cal_conds = " OR ".join([f"(lower(summary) LIKE :t{i} OR lower(description) LIKE :t{i})" for i in range(len(terms))])
+                    params = {f"t{i}": f"%{t}%" for i, t in enumerate(terms)}
+                    cal_rows = db.execute(
+                        _sqlt(f"SELECT summary, dtstart, location, description FROM calendar_events WHERE ({cal_conds}) ORDER BY dtstart DESC LIMIT 4"),
+                        params,
+                    ).fetchall()
+                    for csum, cstart, cloc, cdesc in cal_rows:
+                        line = f"{csum or ''} ({cstart or ''}) {cloc or ''} {str(cdesc or '')[:160]}".strip()
+                        blocks.append(f"[Calendar] {line}")
+                        hits.append({
+                            "source": "Calendar",
+                            "title": str(csum or "Event")[:65],
+                            "snippet": line[:140],
+                            "url": "https://libby.libbyhd.org/calendar",
+                        })
+                except Exception as exc:
+                    logger.debug("forum-context calendar lookup skipped: %s", exc)
+
+                # 2c. OCR Screenshots (9,731 indexed GalleryImage rows)
                 q_img = db.query(GalleryImage).filter(GalleryImage.owner.in_(("admin", "matthew")))
                 if not allow_kellsie:
                     q_img = q_img.filter(~GalleryImage.tags.ilike("%kellsie%"))
@@ -1277,7 +1340,7 @@ def setup_libbyhd_routes() -> APIRouter:
                         "url": "https://libby.libbyhd.org/gallery",
                     })
         except Exception as exc:
-            logger.debug("forum-context OCR lookup skipped: %s", exc)
+            logger.debug("forum-context DB lookup skipped: %s", exc)
         finally:
             db.close()
 
@@ -1309,7 +1372,7 @@ def setup_libbyhd_routes() -> APIRouter:
             if k not in seen_t:
                 seen_t.add(k)
                 dedup_hits.append(h)
-        vault_context = "\n".join(blocks[:10])[:4200]
+        vault_context = "\n".join(blocks[:12])[:4400]
         return {
             "ok": True,
             "linked": True,
