@@ -380,6 +380,21 @@ export async function renderCloudSharePanel(container, { albums = [], onLibraryC
     window.open(`${API_BASE}/api/gallery/google/connect`, 'odysseus-google-connect', 'width=560,height=680');
   });
 
+  // Auto-refresh Google status across popups/iframes even if Google COOP severs window.opener
+  try {
+    const _bc = new BroadcastChannel('odysseus-google-media');
+    _bc.onmessage = (ev) => {
+      if (ev?.data?.ok) {
+        uiModule.showToast(`Google connected (${ev.data.email || 'ready'})`);
+        _loadGoogleStatus();
+      }
+    };
+  } catch (_) {}
+  window.addEventListener('storage', (ev) => {
+    if (ev.key === 'odysseus_google_connected') _loadGoogleStatus();
+  });
+  window.addEventListener('focus', () => _loadGoogleStatus());
+
   container.querySelector('#gm-google-disconnect-btn')?.addEventListener('click', async () => {
     await fetch(`${API_BASE}/api/gallery/google/disconnect`, { method: 'POST', credentials: 'same-origin' });
     uiModule.showToast('Google disconnected');

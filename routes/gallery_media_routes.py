@@ -461,16 +461,19 @@ def setup_gallery_media_routes() -> APIRouter:
             db.close()
 
         safe_email = html.escape(info.get("email") or "Google account")
+        nonce = html.escape(str(getattr(request.state, "csp_nonce", "") or ""))
+        email_js = json.dumps(info.get("email") or "")
         res = HTMLResponse(
             f"""<!DOCTYPE html><html><body style="font-family:system-ui;background:#0f1115;color:#eef1f6;padding:28px;text-align:center;">
             <h2>Google Connected</h2>
             <p>Connected as <strong>{safe_email}</strong> for Google Photos Picker &amp; Google Drive.</p>
-            <p>You can close this window.</p>
-            <script>
-              if (window.opener) {{
-                window.opener.postMessage({{ type: 'odysseus-google-media', ok: true, email: {json.dumps(info.get("email") or "")} }}, '*');
-                setTimeout(() => window.close(), 700);
-              }}
+            <p>Returning you to Libby…</p>
+            <script nonce="{nonce}">
+              const msg = {{ type: 'odysseus-google-media', ok: true, email: {email_js} }};
+              try {{ if (window.opener) window.opener.postMessage(msg, '*'); }} catch (_) {{}}
+              try {{ const bc = new BroadcastChannel('odysseus-google-media'); bc.postMessage(msg); bc.close(); }} catch (_) {{}}
+              try {{ localStorage.setItem('odysseus_google_connected', String(Date.now())); }} catch (_) {{}}
+              setTimeout(() => window.close(), 900);
             </script></body></html>"""
         )
         res.delete_cookie(GOOGLE_MEDIA_STATE_COOKIE, path="/")
