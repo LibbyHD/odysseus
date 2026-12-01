@@ -1360,27 +1360,7 @@ def setup_libbyhd_routes() -> APIRouter:
         finally:
             db.close()
 
-        # 3. Obsidian Knowledge Graph search
-        try:
-            kg_hits = search_knowledge_graph(search_q, limit=4) or []
-            for kh in kg_hits:
-                title = str(kh.get("title") or kh.get("path") or "Knowledge Note")
-                snip = str(kh.get("snippet") or kh.get("excerpt") or "").strip()
-                if not allow_kellsie and (_is_kellsie_private(title) or _is_kellsie_private(snip)):
-                    continue
-                if snip:
-                    clean_kg = " ".join(snip.split())[:260]
-                    blocks.append(f"[Obsidian Note | {title}] {clean_kg}")
-                    hits.append({
-                        "source": "Obsidian",
-                        "title": title[:65],
-                        "snippet": clean_kg[:140],
-                        "url": "https://libby.libbyhd.org/workspace",
-                    })
-        except Exception as exc:
-            logger.debug("forum-context KG lookup skipped: %s", exc)
-
-        # Dedupe hits by title and cap total context cleanly
+        # Dedupe hits by title and cap total context cleanly (skip slow filesystem KG walk — Obsidian notes are already in VectorRAG + documents)
         seen_t = set()
         dedup_hits = []
         for h in hits:
