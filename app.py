@@ -551,6 +551,15 @@ if AUTH_ENABLED:
                 # Invalid bearer token — reject immediately
                 return JSONResponse(status_code=401, content={"error": "Invalid API token"})
 
+            # --- Server-to-server Backroom Forum Vault bridge (scoped strictly to /api/libbyhd/forum-context) ---
+            if path == "/api/libbyhd/forum-context":
+                import hmac as _hmac
+                _expected_bridge = (os.environ.get("LIBBY_BRIDGE_KEY") or "").strip()
+                _provided_bridge = (request.headers.get("x-libby-bridge-key") or "").strip()
+                if _expected_bridge and _provided_bridge and _hmac.compare_digest(_expected_bridge, _provided_bridge):
+                    request.state.current_user = "matthew"
+                    return await call_next(request)
+
             # --- Cookie-based session auth ---
             token = request.cookies.get(SESSION_COOKIE)
             if not auth_manager.validate_token(token):
