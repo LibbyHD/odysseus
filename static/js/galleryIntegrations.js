@@ -207,121 +207,40 @@ export async function renderCloudSharePanel(container, { albums = [], onLibraryC
 
   container.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:14px;padding:4px 0 20px;">
-      <!-- 1. Google OAuth Account -->
+      <!-- 1. One-Click Google Sync (Zero Config Shown to Users) -->
       <div class="admin-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <h2 style="margin:0;">Google Account <span id="gm-google-badge" class="memory-count" style="font-size:0.65em;opacity:0.7;font-weight:normal;">Checking…</span></h2>
-          <div style="display:flex;gap:6px;">
-            <button class="memory-toolbar-btn" id="gm-google-connect-btn">Connect Google</button>
-            <button class="memory-toolbar-btn" id="gm-google-disconnect-btn" style="display:none;">Disconnect</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <h2 style="margin:0;">Sync Google Photos &amp; Drive <span id="gm-google-badge" class="memory-count" style="font-size:0.65em;opacity:0.75;font-weight:normal;">Checking…</span></h2>
+            <p class="memory-desc doclib-desc" style="margin:4px 0 0;">
+              Sign in once to pull photos, screenshots, and documents directly from your Google account.
+            </p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button class="memory-toolbar-btn" id="gm-google-connect-btn" style="font-weight:600;padding:8px 16px;">Sign in with Google</button>
+            <button class="memory-toolbar-btn" id="gm-google-disconnect-btn" style="display:none;">Sign out</button>
           </div>
         </div>
-        <p class="memory-desc doclib-desc" style="margin-top:6px;">
-          Connect Google once to enable both <strong>Google Photos Picker</strong> and <strong>Google Drive Bridge</strong>.
-          Add this Redirect URI in Google Cloud Console: <code id="gm-redirect-uri" style="font-size:11px;">…</code>
-        </p>
-        <details style="margin-top:8px;font-size:12px;">
-          <summary style="cursor:pointer;opacity:0.8;">Configure OAuth Client ID / Secret &amp; Default Drive Folder</summary>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
-            <input id="gm-client-id" type="text" class="gallery-tag-input" placeholder="Google OAuth Client ID" />
-            <input id="gm-client-secret" type="password" class="gallery-tag-input" placeholder="Google OAuth Client Secret (leave blank to keep)" />
-          </div>
-          <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
-            <input id="gm-drive-folder" type="text" class="gallery-tag-input" style="flex:1;" placeholder="Default Google Drive Folder ID for uploads (optional)" />
-            <button class="memory-toolbar-btn" id="gm-save-google-cfg">Save Config</button>
-          </div>
-        </details>
-      </div>
 
-      <!-- 2. Google Photos Picker API -->
-      <div class="admin-card">
-        <h2 style="margin:0;">1. Google Photos Picker</h2>
-        <p class="memory-desc doclib-desc" style="margin-top:4px;">
-          Opens Google's official Photo Picker so you can search/select photos and videos from Google Photos and import them directly into Odysseus with OCR &amp; semantic search.
-        </p>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;">
-          <select id="gm-picker-album" class="gallery-tag-input" style="max-width:220px;">${albumOptions}</select>
-          <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="gm-picker-ocr" checked /> Run OCR</label>
-          <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="gm-picker-embed" checked /> Semantic index</label>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--border, rgba(255,255,255,0.08));">
           <button class="memory-toolbar-btn" id="gm-picker-start-btn" style="font-weight:600;">Pick from Google Photos</button>
-          <button class="memory-toolbar-btn" id="gm-picker-import-now-btn" style="display:none;">Import Selected Now</button>
+          <button class="memory-toolbar-btn" id="gm-picker-import-now-btn" style="display:none;font-weight:600;">Import Selected Now</button>
+          <select id="gm-picker-album" class="gallery-tag-input" style="max-width:210px;">${albumOptions}</select>
+          <input type="checkbox" id="gm-picker-ocr" checked style="display:none;" />
+          <input type="checkbox" id="gm-picker-embed" checked style="display:none;" />
         </div>
-        <div id="gm-picker-status" style="font-size:11px;opacity:0.75;margin-top:8px;"></div>
-      </div>
+        <div id="gm-picker-status" style="font-size:12px;opacity:0.8;margin-top:8px;"></div>
 
-      <!-- 3. Google Drive Bridge -->
-      <div class="admin-card">
-        <h2 style="margin:0;">2. Google Drive Bridge (Search, Import &amp; Share)</h2>
-        <p class="memory-desc doclib-desc" style="margin-top:4px;">
-          Search photos/videos in Google Drive and import them into Odysseus, or share any Odysseus photo to Google Drive from its photo detail / bulk actions menu.
-        </p>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
-          <input id="gm-drive-q" type="text" class="gallery-tag-input" style="flex:1;min-width:160px;" placeholder="Search Google Drive media (filename or text)…" />
-          <input id="gm-drive-search-folder" type="text" class="gallery-tag-input" style="width:160px;" placeholder="Folder ID (optional)" />
+          <input id="gm-drive-q" type="text" class="gallery-tag-input" style="flex:1;min-width:180px;" placeholder="Search your Google Drive photos &amp; docs…" />
+          <input id="gm-drive-search-folder" type="hidden" value="" />
           <button class="memory-toolbar-btn" id="gm-drive-search-btn">Search Drive</button>
           <button class="memory-toolbar-btn" id="gm-drive-import-btn" style="display:none;font-weight:600;">Import Selected</button>
         </div>
         <div id="gm-drive-results" style="margin-top:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;"></div>
       </div>
 
-      <!-- 4. Full Library: Google Takeout + Immich -->
-      <div class="admin-card">
-        <h2 style="margin:0;">3A. Google Takeout Full-Library Import</h2>
-        <p class="memory-desc doclib-desc" style="margin-top:4px;">
-          Import a Google Takeout <code>.zip</code> or extracted local folder (preserves JSON sidecar dates, GPS, descriptions, people tags, and album folders).
-        </p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;">
-          <input id="gm-takeout-folder" type="text" class="gallery-tag-input" style="flex:1;min-width:200px;" placeholder="Local Takeout folder path (e.g. E:\\Takeout\\Google Photos)" />
-          <button class="memory-toolbar-btn" id="gm-takeout-folder-btn">Import Folder</button>
-          <label class="memory-toolbar-btn" style="cursor:pointer;">
-            Upload Takeout .zip
-            <input id="gm-takeout-zip-input" type="file" accept=".zip" style="display:none;" />
-          </label>
-        </div>
-        <div style="display:flex;gap:12px;margin-top:6px;font-size:11px;flex-wrap:wrap;">
-          <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="gm-takeout-albums" checked /> Auto-create albums from folders</label>
-          <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="gm-takeout-ocr" /> Run OCR (slower on huge batches)</label>
-          <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="gm-takeout-embed" checked /> Semantic index</label>
-        </div>
-        <div id="gm-takeout-status" style="font-size:11px;opacity:0.75;margin-top:6px;"></div>
-      </div>
-
-      <div class="admin-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <h2 style="margin:0;">3B. Immich Full-Library Connector <span id="gm-immich-badge" class="memory-count" style="font-size:0.65em;opacity:0.7;font-weight:normal;"></span></h2>
-          <button class="memory-toolbar-btn" id="gm-immich-test-btn">Test Connection</button>
-        </div>
-        <p class="memory-desc doclib-desc" style="margin-top:4px;">
-          Search your entire Immich library via CLIP smart search, import picks into Odysseus, or create native Immich share links.
-        </p>
-        <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-top:8px;">
-          <input id="gm-immich-url" type="text" class="gallery-tag-input" placeholder="Immich URL (e.g. http://localhost:2283)" />
-          <input id="gm-immich-key" type="password" class="gallery-tag-input" placeholder="Immich API Key" />
-          <button class="memory-toolbar-btn" id="gm-immich-save-btn">Save</button>
-        </div>
-        <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;">
-          <input id="gm-immich-q" type="text" class="gallery-tag-input" style="flex:1;min-width:160px;" placeholder="CLIP smart search Immich (e.g. 'beach sunset', 'receipt')…" />
-          <button class="memory-toolbar-btn" id="gm-immich-search-btn">Search Immich</button>
-          <button class="memory-toolbar-btn" id="gm-immich-import-btn" style="display:none;">Import Selected</button>
-          <button class="memory-toolbar-btn" id="gm-immich-share-btn" style="display:none;">Immich Share Link</button>
-        </div>
-        <div id="gm-immich-results" style="margin-top:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;"></div>
-      </div>
-
-      <!-- 5. OCR & Semantic Search Index -->
-      <div class="admin-card">
-        <h2 style="margin:0;">Search Indexing (Local OCR &amp; Semantic Vectors)</h2>
-        <p class="memory-desc doclib-desc" style="margin-top:4px;">
-          Extract text from screenshots/scans via local RapidOCR and build semantic search embeddings so natural-language queries find matching photos instantly.
-        </p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
-          <button class="memory-toolbar-btn" id="gm-ocr-batch-btn">Run OCR on Unindexed Photos</button>
-          <button class="memory-toolbar-btn" id="gm-reindex-btn">Build Semantic Search Index</button>
-        </div>
-        <div id="gm-index-status" style="font-size:11px;opacity:0.75;margin-top:6px;"></div>
-      </div>
-
-      <!-- 6. Active Share Links -->
+      <!-- 2. Active Share Links -->
       <div class="admin-card">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <h2 style="margin:0;">Active Share Links</h2>
@@ -329,6 +248,71 @@ export async function renderCloudSharePanel(container, { albums = [], onLibraryC
         </div>
         <div id="gm-shares-list" style="margin-top:10px;display:flex;flex-direction:column;gap:8px;"></div>
       </div>
+
+      <!-- 3. Advanced / Self-Hosted Options (collapsed by default so regular users never see config clutter) -->
+      <details class="admin-card" style="font-size:12.5px;">
+        <summary style="cursor:pointer;font-weight:600;opacity:0.82;">Advanced Sync Options (Takeout, Immich, Local OCR &amp; Admin OAuth)</summary>
+        <div style="display:flex;flex-direction:column;gap:16px;margin-top:14px;">
+          <div>
+            <h3 style="margin:0 0 6px;font-size:13px;">Google Takeout Import</h3>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input id="gm-takeout-folder" type="text" class="gallery-tag-input" style="flex:1;min-width:200px;" placeholder="Local Takeout folder path" />
+              <button class="memory-toolbar-btn" id="gm-takeout-folder-btn">Import Folder</button>
+              <label class="memory-toolbar-btn" style="cursor:pointer;">
+                Upload Takeout .zip
+                <input id="gm-takeout-zip-input" type="file" accept=".zip" style="display:none;" />
+              </label>
+            </div>
+            <div style="display:flex;gap:12px;margin-top:6px;font-size:11px;flex-wrap:wrap;">
+              <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="gm-takeout-albums" checked /> Auto-create albums</label>
+              <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="gm-takeout-ocr" /> Run OCR</label>
+              <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="gm-takeout-embed" checked /> Semantic index</label>
+            </div>
+            <div id="gm-takeout-status" style="font-size:11px;opacity:0.75;margin-top:6px;"></div>
+          </div>
+
+          <div style="border-top:1px solid var(--border, rgba(255,255,255,0.08));padding-top:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h3 style="margin:0;font-size:13px;">Immich Library <span id="gm-immich-badge" class="memory-count" style="font-size:0.8em;opacity:0.7;font-weight:normal;"></span></h3>
+              <button class="memory-toolbar-btn" id="gm-immich-test-btn">Test Connection</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-top:8px;">
+              <input id="gm-immich-url" type="text" class="gallery-tag-input" placeholder="Immich URL" />
+              <input id="gm-immich-key" type="password" class="gallery-tag-input" placeholder="Immich API Key" />
+              <button class="memory-toolbar-btn" id="gm-immich-save-btn">Save</button>
+            </div>
+            <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
+              <input id="gm-immich-q" type="text" class="gallery-tag-input" style="flex:1;min-width:160px;" placeholder="Smart search Immich…" />
+              <button class="memory-toolbar-btn" id="gm-immich-search-btn">Search Immich</button>
+              <button class="memory-toolbar-btn" id="gm-immich-import-btn" style="display:none;">Import Selected</button>
+              <button class="memory-toolbar-btn" id="gm-immich-share-btn" style="display:none;">Immich Share Link</button>
+            </div>
+            <div id="gm-immich-results" style="margin-top:8px;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;"></div>
+          </div>
+
+          <div style="border-top:1px solid var(--border, rgba(255,255,255,0.08));padding-top:12px;">
+            <h3 style="margin:0 0 6px;font-size:13px;">Local OCR &amp; Search Maintenance</h3>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="memory-toolbar-btn" id="gm-ocr-batch-btn">Run OCR on Unindexed Photos</button>
+              <button class="memory-toolbar-btn" id="gm-reindex-btn">Build Semantic Search Index</button>
+            </div>
+            <div id="gm-index-status" style="font-size:11px;opacity:0.75;margin-top:6px;"></div>
+          </div>
+
+          <div style="border-top:1px solid var(--border, rgba(255,255,255,0.08));padding-top:12px;">
+            <h3 style="margin:0 0 6px;font-size:13px;">Admin OAuth Override</h3>
+            <div style="font-size:11px;opacity:0.7;margin-bottom:6px;">Callback URI: <code id="gm-redirect-uri">…</code></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <input id="gm-client-id" type="text" class="gallery-tag-input" placeholder="Google OAuth Client ID (uses server default)" />
+              <input id="gm-client-secret" type="password" class="gallery-tag-input" placeholder="Google OAuth Client Secret" />
+            </div>
+            <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
+              <input id="gm-drive-folder" type="text" class="gallery-tag-input" style="flex:1;" placeholder="Default Drive Folder ID (optional)" />
+              <button class="memory-toolbar-btn" id="gm-save-google-cfg">Save</button>
+            </div>
+          </div>
+        </div>
+      </details>
     </div>
   `;
 
@@ -346,15 +330,15 @@ export async function renderCloudSharePanel(container, { albums = [], onLibraryC
       if (folderIn && d.default_drive_folder_id) folderIn.value = d.default_drive_folder_id;
       if (d.connected) {
         if (badge) badge.textContent = `Connected (${d.account_email || 'Google'})`;
-        if (connBtn) connBtn.textContent = 'Reconnect';
+        if (connBtn) connBtn.textContent = 'Switch Google Account';
         if (discBtn) discBtn.style.display = '';
       } else if (d.configured) {
-        if (badge) badge.textContent = `Ready (${d.credential_source})`;
-        if (connBtn) connBtn.textContent = 'Connect Google';
+        if (badge) badge.textContent = 'Ready for 1-click sign-in';
+        if (connBtn) connBtn.textContent = 'Sign in with Google';
         if (discBtn) discBtn.style.display = 'none';
       } else {
-        if (badge) badge.textContent = 'Not configured';
-        if (connBtn) connBtn.textContent = 'Connect Google';
+        if (badge) badge.textContent = 'Setup needed';
+        if (connBtn) connBtn.textContent = 'Sign in with Google';
         if (discBtn) discBtn.style.display = 'none';
       }
     } catch (_) {}

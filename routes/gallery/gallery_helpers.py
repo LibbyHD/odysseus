@@ -128,6 +128,9 @@ def _image_to_dict(img: GalleryImage, session_name: str = None) -> Dict[str, Any
     }
 
 
+_HOUSEHOLD_GALLERY_OWNERS = ("admin", "matthew")
+
+
 def _owner_filter(q, user, model_cls=GalleryImage):
     """Apply owner filtering to a gallery query.
 
@@ -136,6 +139,8 @@ def _owner_filter(q, user, model_cls=GalleryImage):
     single-user behavior, but fail closed for auth-enabled null-user states.
     """
     if user is not None:
+        if user in _HOUSEHOLD_GALLERY_OWNERS:
+            return q.filter(model_cls.owner.in_(_HOUSEHOLD_GALLERY_OWNERS))
         return q.filter(model_cls.owner == user)
     if _auth_disabled():
         return q

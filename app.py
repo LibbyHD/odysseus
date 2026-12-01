@@ -623,7 +623,8 @@ async def serve_generated_image(filename: str, request: Request):
                     _row = _db.query(_GI).filter(_GI.filename == filename).first()
                     if _row is not None:
                         if _row.owner:
-                            if _row.owner != _user:
+                            _household = ("admin", "matthew")
+                            if _row.owner != _user and not (_user in _household and _row.owner in _household):
                                 raise HTTPException(status_code=404, detail="Image not found")
                         elif _row.session_id:
                             _sess = _db.query(_DbSession).filter(_DbSession.id == _row.session_id).first()

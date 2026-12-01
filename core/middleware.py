@@ -152,6 +152,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "img-src 'self' data: blob: https:; "
                 "media-src 'self' blob:; "
                 "connect-src 'self'; "
+                "manifest-src 'self' blob:; "
                 "frame-src 'self'; "
                 f"frame-ancestors {frame_anc}"
             )
