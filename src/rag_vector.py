@@ -358,40 +358,55 @@ class VectorRAG:
             query_words = set(query.lower().split())
             candidates = []
 
-            for lane, results in query_lanes(
-                self._lanes,
-                query,
-                n_results=lambda lane: min(
-                    (k * 6 if owner else k * 3),
-                    max(k, 20),
-                    lane.count(),
-                ),
-                where=where_filter,
-                include=["documents", "metadatas", "distances"],
-                raise_if_all_failed=True,
-            ):
-                for idx in range(len(results["ids"][0])):
-                    doc_id = results["ids"][0][idx]
-                    distance = results["distances"][0][idx]
-                    doc_text = results["documents"][0][idx]
-                    meta = results["metadatas"][0][idx]
+            def _collect_from_lanes(where_clause, *, allow_unowned_only: bool = False):
+                for lane, results in query_lanes(
+                    self._lanes,
+                    query,
+                    n_results=lambda lane: min(
+                        (k * 6 if owner else k * 3),
+                        max(k, 20),
+                        lane.count(),
+                    ),
+                    where=where_clause,
+                    include=["documents", "metadatas", "distances"],
+                    raise_if_all_failed=not allow_unowned_only,
+                ):
+                    for idx in range(len(results["ids"][0])):
+                        doc_id = results["ids"][0][idx]
+                        distance = results["distances"][0][idx]
+                        doc_text = results["documents"][0][idx]
+                        meta = results["metadatas"][0][idx] or {}
 
-                    vector_sim = 1.0 - distance
-                    doc_words = set(doc_text.lower().split())
-                    overlap = len(query_words & doc_words)
-                    keyword_score = overlap / len(query_words) if query_words else 0.0
-                    hybrid_score = (VECTOR_WEIGHT * vector_sim) + (KEYWORD_WEIGHT * keyword_score)
+                        # Strict multi-tenant isolation: never leak another user's private docs
+                        if allow_unowned_only and owner:
+                            doc_owner = meta.get("owner")
+                            if doc_owner and doc_owner != owner:
+                                continue
 
-                    candidates.append({
-                        "id": doc_id,
-                        "document": doc_text,
-                        "metadata": meta,
-                        "distance": round(distance, 4),
-                        "similarity": round(hybrid_score, 4),
-                        "vector_similarity": round(vector_sim, 4),
-                        "keyword_score": round(keyword_score, 4),
-                        "embedding_lane": lane.name,
-                    })
+                        vector_sim = 1.0 - distance
+                        doc_words = set(doc_text.lower().split())
+                        overlap = len(query_words & doc_words)
+                        keyword_score = overlap / len(query_words) if query_words else 0.0
+                        hybrid_score = (VECTOR_WEIGHT * vector_sim) + (KEYWORD_WEIGHT * keyword_score)
+
+                        candidates.append({
+                            "id": doc_id,
+                            "document": doc_text,
+                            "metadata": meta,
+                            "distance": round(distance, 4),
+                            "similarity": round(hybrid_score, 4),
+                            "vector_similarity": round(vector_sim, 4),
+                            "keyword_score": round(keyword_score, 4),
+                            "embedding_lane": lane.name,
+                        })
+
+            _collect_from_lanes(where_filter, allow_unowned_only=False)
+
+            # Shared/household personal vault docs (e.g. data/personal_docs) may be indexed
+            # without an `owner` key. When owner-scoped search returns fewer than k hits,
+            # also search unowned shared passages while strictly excluding other users' docs.
+            if owner and len(candidates) < k:
+                _collect_from_lanes(None, allow_unowned_only=True)
 
             candidates.sort(key=lambda c: c["similarity"], reverse=True)
             top = dedupe_results(candidates, limit=k)
@@ -416,8 +431,8 @@ class VectorRAG:
                 if not all_docs["ids"]:
                     continue
                 for i, doc in enumerate(all_docs["documents"]):
-                    meta = all_docs["metadatas"][i]
-                    if owner and meta.get("owner") != owner:
+                    meta = all_docs["metadatas"][i] or {}
+                    if owner and meta.get("owner") and meta.get("owner") != owner:
                         continue
                     doc_lower = doc.lower()
                     score = sum(1 for w in query_words if w in doc_lower)

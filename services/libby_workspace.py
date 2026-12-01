@@ -452,6 +452,18 @@ def build_obsidian_graph(focus: Optional[str] = None) -> Dict[str, Any]:
                     nbrs.add(e["from"])
             highlight_ids = sorted(nbrs)
 
+    # Prune unlinked BlueBubbles raw contact stubs from default graph view so real
+    # cases, people, orgs, transcripts, and timelines shine without 871 orphan dots.
+    has_focus = bool(focus and focus.strip())
+    if not has_focus:
+        pruned_ids = {
+            nid for nid, nd in nodes_map.items()
+            if nd["degree"] == 0 and "BLUEBUBBLES_CONTACTS/" in nid
+        }
+        if pruned_ids:
+            for pid in pruned_ids:
+                nodes_map.pop(pid, None)
+
     nodes = sorted(nodes_map.values(), key=lambda n: (-n["degree"], n["label"].lower()))
     res = {
         "ok": True,

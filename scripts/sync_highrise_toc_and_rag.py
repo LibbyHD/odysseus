@@ -296,18 +296,22 @@ def run_sync(sync_rag: bool = False) -> Dict[str, object]:
 
         # 5. Optional ChromaDB VectorRAG incremental sync
         if sync_rag:
+            try:
+                import psutil
+                psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+            except Exception:
+                pass
             from src.rag_singleton import get_rag_manager
             vrag = get_rag_manager()
             if vrag and vrag.healthy:
-                target_dir = str(VAULT_DIR / "11_TRANSCRIPTS")
-                logger.info("Syncing %s into ChromaDB VectorRAG...", target_dir)
-                rag_res = vrag.index_personal_documents(target_dir)
-                # Also sync updated MASTER_TOC.md
-                toc_dir = str(VAULT_DIR / "00_HOME")
-                rag_toc = vrag.index_personal_documents(toc_dir)
-                result["rag_transcripts"] = rag_res
-                result["rag_toc"] = rag_toc
-                logger.info("ChromaDB RAG sync complete: transcripts=%s | toc=%s", rag_res, rag_toc)
+                rag_summary = {}
+                for sub in ("00_HOME", "02_CASES", "03_ORGANIZATIONS", "04_DOMAINS", "07_TIMELINE", "11_TRANSCRIPTS"):
+                    sub_dir = VAULT_DIR / sub
+                    if sub_dir.exists():
+                        logger.info("Syncing %s into ChromaDB VectorRAG...", sub_dir)
+                        rag_summary[sub] = vrag.index_personal_documents(str(sub_dir))
+                result["rag_sync"] = rag_summary
+                logger.info("ChromaDB RAG sync complete: %s", rag_summary)
             else:
                 result["rag_status"] = "chromadb_unavailable"
                 logger.warning("ChromaDB unavailable during sync.")

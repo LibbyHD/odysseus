@@ -16,6 +16,90 @@ logger = logging.getLogger(__name__)
 _SEARCH_QUERY_HISTORY_TURNS = 4
 _SEARCH_QUERY_HISTORY_TURN_CHARS = 500
 
+_OCR_CHAT_STOPWORDS = frozenset({
+    "what", "when", "where", "which", "whose", "whom", "that", "this", "these", "those",
+    "have", "does", "did", "with", "from", "into", "about", "there", "their", "they",
+    "them", "then", "than", "were", "been", "being", "will", "would", "could", "should",
+    "your", "mine", "ours", "show", "find", "tell", "give", "make", "just", "know",
+    "libby", "please", "thank", "thanks", "hello", "help", "need", "want", "check",
+    "look", "some", "more", "most", "very", "much", "also", "only", "here", "over",
+})
+
+
+def _search_gallery_ocr_for_chat(
+    message: str,
+    owner: Optional[str] = None,
+    limit: int = 3,
+) -> List[Dict[str, Any]]:
+    """Fast lexical lookup over all SQLite GalleryImage.ocr_text rows so main /chat
+    can reference any of the 9,700+ OCR-indexed screenshots on demand."""
+    if not message or not isinstance(message, str):
+        return []
+    tokens = [
+        t for t in re.findall(r"[a-z0-9]{4,}", message.lower())
+        if t not in _OCR_CHAT_STOPWORDS
+    ]
+    # Keep distinct longest/most-specific tokens first
+    seen_t = set()
+    terms: List[str] = []
+    for t in sorted(tokens, key=len, reverse=True):
+        if t not in seen_t:
+            seen_t.add(t)
+            terms.append(t)
+        if len(terms) >= 4:
+            break
+    if not terms:
+        return []
+
+    try:
+        from sqlalchemy import or_
+        from core.database import GalleryImage, SessionLocal
+
+        db = SessionLocal()
+        try:
+            q = db.query(GalleryImage).filter(
+                GalleryImage.is_active == True,
+                GalleryImage.ocr_text != None,
+                GalleryImage.ocr_text != "",
+            )
+            if owner:
+                if owner in ("admin", "matthew"):
+                    q = q.filter(GalleryImage.owner.in_(["admin", "matthew"]))
+                else:
+                    q = q.filter(GalleryImage.owner == owner)
+
+            # Match at least one top term in SQLite, then rank by exact multi-term overlap
+            q = q.filter(or_(*[GalleryImage.ocr_text.ilike(f"%{t}%") for t in terms[:3]]))
+            rows = q.order_by(GalleryImage.created_at.desc()).limit(60).all()
+            if not rows:
+                return []
+
+            min_hits = 2 if len(terms) >= 2 else 1
+            scored = []
+            for img in rows:
+                blob = f"{img.prompt or ''} {img.ocr_text or ''}".lower()
+                hits = sum(1 for t in terms if t in blob)
+                if hits >= min_hits:
+                    scored.append((hits, img))
+            if not scored:
+                return []
+
+            scored.sort(key=lambda item: item[0], reverse=True)
+            out: List[Dict[str, Any]] = []
+            for hits, img in scored[:limit]:
+                label = (img.prompt or img.filename or "Screenshot").strip()
+                snippet = re.sub(r"\s+", " ", (img.ocr_text or "").strip())[:650]
+                out.append({
+                    "filename": f"OCR {label}",
+                    "document": f"[Screenshot OCR · {img.filename}]\n{snippet}",
+                    "similarity": round(min(0.95, 0.55 + 0.1 * hits), 3),
+                })
+            return out
+        finally:
+            db.close()
+    except Exception:
+        return []
+
 
 def _search_query_messages(message: str, history: List[Any]) -> List[Dict[str, str]]:
     """Build the query extraction prompt, with recent turns to resolve references.
@@ -432,6 +516,7 @@ class ChatProcessor:
         if use_rag:
             try:
                 rag_manager = getattr(self.personal_docs_manager, 'rag_manager', None)
+                relevant = []
                 if rag_manager:
                     results = rag_manager.search(message, k=5, owner=owner)
                     # Filter by similarity threshold
@@ -446,15 +531,27 @@ class ChatProcessor:
                             }
                             for r in relevant
                         ]
-                        rag_content = "Relevant documents:\n\n" + "\n\n---\n\n".join(
-                            f"[{s['filename']}]\n{r['document']}" for s, r in zip(rag_sources, relevant)
-                        )
-                        if len(rag_content) > 10000:
-                            rag_content = rag_content[:10000] + "\n[Truncated]"
-                        preface.append(untrusted_context_message(
-                            "retrieved documents",
-                            rag_content,
-                        ))
+
+                # Supplement with direct SQLite recall across all OCR-indexed screenshots (GalleryImage.ocr_text)
+                ocr_docs = _search_gallery_ocr_for_chat(message, owner=owner, limit=3)
+                for od in ocr_docs:
+                    rag_sources.append({
+                        "filename": od["filename"],
+                        "snippet": od["document"][:200],
+                        "similarity": od["similarity"],
+                    })
+                    relevant.append(od)
+
+                if relevant:
+                    rag_content = "Relevant documents:\n\n" + "\n\n---\n\n".join(
+                        f"[{s['filename']}]\n{r['document']}" for s, r in zip(rag_sources, relevant)
+                    )
+                    if len(rag_content) > 12000:
+                        rag_content = rag_content[:12000] + "\n[Truncated]"
+                    preface.append(untrusted_context_message(
+                        "retrieved documents",
+                        rag_content,
+                    ))
             except Exception as e:
                 logger.warning(f"RAG retrieval failed: {e}")
 
