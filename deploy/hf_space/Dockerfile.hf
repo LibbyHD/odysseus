@@ -1,0 +1,36 @@
+# Lean, fast, UID-1000 non-root Dockerfile for Hugging Face Free Docker Space (2 vCPU / 16 GB RAM, $0, no card)
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    APP_PORT=7860 \
+    AUTH_ENABLED=true \
+    LOCALHOST_BYPASS=false \
+    ODYSSEUS_DISABLE_MCP=false
+
+# Minimal system deps + cloudflared for private Cloudflare Tunnel routing
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl ca-certificates git libmagic1 \
+    && curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared \
+    && chmod +x /usr/local/bin/cloudflared \
+    && rm -rf /var/lib/apt/lists/*
+
+# HF Spaces requires running as UID 1000
+RUN useradd -m -u 1000 user
+WORKDIR /app
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt python-magic==0.4.27
+
+COPY --chown=user:user . .
+RUN mkdir -p /app/data/chroma /app/logs /app/services/cache/search \
+    && chmod +x /app/deploy/hf_space/start_hf.sh \
+    && chown -R user:user /app
+
+USER user
+ENV HOME=/home/user \
+    PATH="/home/user/.local/bin:${PATH}"
+
+EXPOSE 7860
+CMD ["/app/deploy/hf_space/start_hf.sh"]
