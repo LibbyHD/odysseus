@@ -1230,23 +1230,35 @@ def setup_libbyhd_routes() -> APIRouter:
             "todo", "list", "recap", "summary", "summarize", "reply", "draft", "please",
             "libby", "boards", "board", "check", "vault", "make", "create", "other",
             "week", "meeting", "last", "coming", "your", "mine", "into", "just",
+            "otter", "audio", "recording", "transcript", "calendar", "calender", "appts", "appt",
         }
-        terms = [t for t in _re.findall(r"[a-zA-Z0-9]{3,}", search_q.lower()) if t not in stop][:5]
+        all_words = _re.findall(r"[a-zA-Z0-9]{3,}", search_q.lower())
+        terms = [t for t in all_words if t not in stop][:5]
+        if not terms:
+            terms = [t for t in all_words if len(t) >= 3][:4]
 
         # 1. ChromaDB VectorRAG (87k+ personal docs, Obsidian, Otter, iPhone Calls & Messages)
         try:
             from src.rag_singleton import get_rag_manager
             rag = get_rag_manager()
             if rag is not None:
-                rag_hits = rag.search(search_q, top_k=6, owner=user or "matthew") or []
+                rag_hits = rag.search(search_q, k=6, owner=user or "matthew") or []
                 for rh in rag_hits:
-                    src = str(rh.get("source") or rh.get("title") or rh.get("doc_id") or "Vault")
-                    snippet = str(rh.get("text") or rh.get("content") or "").strip()
+                    meta = rh.get("metadata") if isinstance(rh.get("metadata"), dict) else {}
+                    src = str(
+                        rh.get("source")
+                        or meta.get("source")
+                        or meta.get("filename")
+                        or rh.get("title")
+                        or rh.get("doc_id")
+                        or "Vault"
+                    )
+                    snippet = str(rh.get("document") or rh.get("text") or rh.get("content") or "").strip()
                     if not snippet:
                         continue
                     if not allow_kellsie and (_is_kellsie_private(src) or _is_kellsie_private(snippet[:180])):
                         continue
-                    clean_snip = " ".join(snippet.split())[:380]
+                    clean_snip = " ".join(snippet.split())[:420]
                     blocks.append(f"[Vault RAG | {src}] {clean_snip}")
                     hits.append({
                         "source": "Vault RAG",
@@ -1262,28 +1274,32 @@ def setup_libbyhd_routes() -> APIRouter:
         try:
             if terms:
                 from sqlalchemy import or_, text as _sqlt
-                # 2a. Living Document Library exact keyword search (great for Otter/HHS/names)
+                # 2a. Living Document Library keyword search ranked by matched term count (skip YAML frontmatter)
                 try:
+                    score_expr = " + ".join([f"(CASE WHEN lower(title) LIKE :t{i} OR lower(current_content) LIKE :t{i} THEN 1 ELSE 0 END)" for i in range(len(terms))])
                     doc_conds = " OR ".join([f"(lower(title) LIKE :t{i} OR lower(current_content) LIKE :t{i})" for i in range(len(terms))])
                     params = {f"t{i}": f"%{t}%" for i, t in enumerate(terms)}
                     doc_rows = db.execute(
-                        _sqlt(f"SELECT id, title, current_content FROM documents WHERE is_active=1 AND ({doc_conds}) ORDER BY updated_at DESC LIMIT 5"),
+                        _sqlt(f"SELECT id, title, current_content, ({score_expr}) AS match_score FROM documents WHERE is_active=1 AND ({doc_conds}) ORDER BY match_score DESC, updated_at DESC LIMIT 4"),
                         params,
                     ).fetchall()
-                    for did, dtitle, dbody in doc_rows:
+                    for did, dtitle, dbody, _mscore in doc_rows:
                         dtitle_s = str(dtitle or "Document")
                         dbody_s = str(dbody or "")
                         if not allow_kellsie and (_is_kellsie_private(dtitle_s) or _is_kellsie_private(dbody_s[:240])):
                             continue
-                        # Find best matching window around first matched term
-                        low_b = dbody_s.lower()
+                        # Strip YAML frontmatter so we show real content, not metadata header
+                        body_no_fm = _re.sub(r"^---\s*\n[\s\S]*?\n---\s*\n?", "", dbody_s, count=1)
+                        low_b = body_no_fm.lower()
                         pos = 0
                         for t in terms:
                             idx = low_b.find(t)
                             if idx >= 0:
-                                pos = max(0, idx - 120)
+                                pos = max(0, idx - 140)
                                 break
-                        clean_doc = " ".join(dbody_s[pos:pos + 420].split())[:380]
+                        clean_doc = " ".join(body_no_fm[pos:pos + 460].split())[:420]
+                        if not clean_doc:
+                            continue
                         blocks.append(f"[Vault Doc | {dtitle_s}] {clean_doc}")
                         hits.append({
                             "source": "Document",
