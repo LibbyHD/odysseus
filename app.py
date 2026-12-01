@@ -135,7 +135,14 @@ app = FastAPI(
 
 # ========= CORS =========
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
-allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost,http://127.0.0.1").split(",")
+allowed_origins = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost,http://127.0.0.1").split(",")
+    if o.strip()
+]
+for _libby_origin in ("https://forum.libbyhd.org", "https://libby.libbyhd.org"):
+    if _libby_origin not in allowed_origins:
+        allowed_origins.append(_libby_origin)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,

@@ -114,6 +114,8 @@ def _owner_session_filter(q, user):
         if user == "" or _auth_disabled():
             return q
         return q.filter(False)
+    if user in ("admin", "matthew"):
+        return q.filter(Document.owner.in_(("admin", "matthew")))
     return q.filter(Document.owner == user)
 
 
