@@ -560,6 +560,16 @@ if AUTH_ENABLED:
                     request.state.current_user = "matthew"
                     return await call_next(request)
 
+            # --- Server-to-server push notifications (scoped strictly to /api/push/notify) ---
+            if path == "/api/push/notify":
+                import hmac as _hmac
+                _expected_bridge = (os.environ.get("LIBBY_BRIDGE_KEY") or "").strip()
+                _provided_bridge = (request.headers.get("x-libby-bridge-key") or "").strip()
+                if _expected_bridge and _provided_bridge and _hmac.compare_digest(_expected_bridge, _provided_bridge):
+                    request.state.current_user = "matthew"
+                    request.state.push_bridge = True
+                    return await call_next(request)
+
             # --- Cookie-based session auth ---
             token = request.cookies.get(SESSION_COOKIE)
             if not auth_manager.validate_token(token):
@@ -904,6 +914,10 @@ app.include_router(document_router)
 # Signatures (reusable image stamps)
 from routes.signature_routes import setup_signature_routes
 app.include_router(setup_signature_routes())
+
+# LibbyHD: Web Push banners for the Libby home-screen app
+from routes.push_routes import setup_push_routes
+app.include_router(setup_push_routes())
 
 # LibbyHD: gallery cloud integrations (Google Photos Picker, Takeout, Immich,
 # Drive), OCR/semantic search and share links. Registered BEFORE the gallery
