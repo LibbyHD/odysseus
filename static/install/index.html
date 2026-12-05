@@ -9,12 +9,12 @@
 <body>
 <main>
   <h1>Set up a Libby machine</h1>
-  <p>One script turns a computer into part of Libby. It installs Ollama with a model sized to the computer's memory, the model router and learning log, and (on the hub) the 6:30 AM nightly check.
+  <p>One script turns a computer into part of Libby. It installs Ollama with a model sized to the computer's memory, the model router and learning log, an offline Libby agent that can operate the computer (<code>libby-agent "task"</code>, with risky actions held for approval and <code>libby-agent stop</code> as a kill switch), and (on the hub) the 6:30 AM nightly check.
      It is safe to run again, it keeps every window hidden, and <code>-Uninstall</code> undoes it. No passwords or keys are inside it.</p>
 
   <h2>Windows</h2>
   <p><a class="dl" href="/static/install/LibbyHostSetup.ps1" download>Download LibbyHostSetup.ps1</a></p>
-  <p class="hash">SHA-256: <code>1857b62db43b341265005e7400f59081a93c39ad49b60fe3be375cd367a10e84</code></p>
+  <p class="hash">SHA-256: <code>5d2eeef7b956baf6ecce31ff0c92edb20f7c9cecda52679e238c2a4d9f89d3a9</code></p>
   <p>Run it in PowerShell from your Downloads folder. Try it first with <code>-DryRun</code>, which changes nothing:</p>
   <pre>powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\LibbyHostSetup.ps1" -Role laptop -DryRun</pre>
   <p>Then run the same line without <code>-DryRun</code>. Roles: <code>hub</code> (the Libby server), <code>tv</code>, <code>laptop</code>. Options: <code>-NoSchedule</code>, <code>-Uninstall</code>.</p>
