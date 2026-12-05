@@ -82,7 +82,8 @@ function Set-StateValue($name, $value) {
   $s | ConvertTo-Json -Depth 5 | Set-Content $StateFile -Encoding UTF8
 }
 function Ollama-Up { try { (Invoke-RestMethod "$OllamaApi/api/version" -TimeoutSec 3).version } catch { $null } }
-function Ollama-Version { if (Test-Path $OllamaExe) { $v = (Get-Item $OllamaExe).VersionInfo.ProductVersion; if ($v) { return $v } ; $u = Ollama-Up; if ($u) { return $u } ; return '0.0.0' } ; $null }
+function Ollama-RegVersion { $k = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'Ollama*' -and $_.DisplayVersion } | Select-Object -First 1; if ($k) { $k.DisplayVersion } }
+function Ollama-Version { if (Test-Path $OllamaExe) { $r = Ollama-RegVersion; if ($r) { return $r } ; $v = (Get-Item $OllamaExe).VersionInfo.ProductVersion; if ($v) { return $v } ; $u = Ollama-Up; if ($u) { return $u } ; return '0.0.0' } ; $null }
 function Task-Exists($n) { [bool](Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) }
 
 # Payload files (Base64 of the exact file contents), with their SHA-256 hashes.
@@ -169,7 +170,14 @@ if ($needInstall -or $needUpgrade) {
 
 # ============================== 3. OLLAMA_MODELS ==============================
 $curModels = [Environment]::GetEnvironmentVariable('OLLAMA_MODELS', 'User')
-if ($curModels -ne $ModelsDir) {
+$defModels = Join-Path $env:USERPROFILE '.ollama\models'
+if (-not $PSBoundParameters.ContainsKey('ModelsDir')) {
+  # Keep models where they already are: a working OLLAMA_MODELS, or Ollama's default folder if it is a real folder (not a link to a missing drive).
+  if ($curModels -and (Test-Path $curModels)) { $ModelsDir = $curModels }
+  elseif (-not $curModels -and (Test-Path $defModels) -and -not ((Get-Item $defModels -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { $ModelsDir = $defModels }
+}
+if (-not $curModels -and $ModelsDir -eq $defModels) { Write-Host "Models stay in Ollama's default folder ${defModels}: ok" }
+elseif ($curModels -ne $ModelsDir) {
   $st = Get-State
   if (-not ($st.PSObject.Properties.Name -contains 'prev_ollama_models')) { Set-StateValue 'prev_ollama_models' $curModels }
   Step "set user OLLAMA_MODELS '$curModels' -> '$ModelsDir'" {
@@ -203,7 +211,9 @@ if (-not $vbsOk) {
     } else { Write-Host "Ollama has a model loaded; new settings apply at its next restart." }
   }
 }
-if (-not (Task-Exists $TaskOllama)) {
+if (-not (Task-Exists $TaskOllama) -and (Ollama-Up)) {
+  Write-Host "Another Ollama is already serving (e.g. the Ollama app): using it, not adding a second one."
+} elseif (-not (Task-Exists $TaskOllama)) {
   Step "register hidden logon task '$TaskOllama'" { schtasks /create /f /tn $TaskOllama /sc onlogon /it /ru $RunAs /tr "wscript.exe `"$OllamaVbs`"" | Out-Null }
 } else { Write-Host "Task '$TaskOllama' exists: ok" }
 if (-not (Ollama-Up)) {
