@@ -235,6 +235,7 @@ if ($hasLibby) {
     $existed = Test-Path $t.d
     $want = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Payload[$t.n].b64)).Replace('__LIBBY_ROOT__', $LibbyRoot)
     if ($existed -and (((Get-Content $t.d -Raw) -replace '\s','') -eq ($want -replace '\s',''))) { Write-Host "$($t.n) up to date: ok"; continue }
+    if ($existed) { $bk = "$($t.d).bak_libbysetup_$(Get-Date -Format yyyyMMdd_HHmmss)"; Step "back up existing $($t.d) -> $bk" { Copy-Item $t.d $bk -Force } }
     Step "install $($t.n) -> $($t.d)" { Write-Payload $t.n $t.d @{ '__LIBBY_ROOT__' = $LibbyRoot } }
     if (-not $existed) { $installed += $t.dir }
   }
