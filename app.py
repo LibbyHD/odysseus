@@ -1076,6 +1076,11 @@ async def serve_full_chat(request: Request):
     return await serve_index(request)
 
 # LibbyHD edition: the LifeOS home board (static/libby/home.html).
+@app.get("/install")
+async def serve_libby_install(request: Request):
+    return serve_html_with_nonce(request, abs_join(BASE_DIR, "static/install/index.html"))
+
+
 @app.get("/home")
 async def serve_libby_home(request: Request):
     return serve_html_with_nonce(request, abs_join(BASE_DIR, "static/libby/workspace.html"))

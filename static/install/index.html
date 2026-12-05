@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Set up a Libby machine</title>
+<link rel="stylesheet" href="/static/install/install.css">
+</head>
+<body>
+<main>
+  <h1>Set up a Libby machine</h1>
+  <p>One script turns a computer into part of Libby. It installs Ollama with a model sized to the computer's memory, the model router and learning log, and (on the hub) the 6:30 AM nightly check.
+     It is safe to run again, it keeps every window hidden, and <code>-Uninstall</code> undoes it. No passwords or keys are inside it.</p>
+
+  <h2>Windows</h2>
+  <p><a class="dl" href="/static/install/LibbyHostSetup.ps1" download>Download LibbyHostSetup.ps1</a></p>
+  <p class="hash">SHA-256: <code>7a47a997f3ad8fe30e87891663b262a9fe4cab8bc9865074491018451e7acfaf</code></p>
+  <p>Run it in PowerShell from your Downloads folder. Try it first with <code>-DryRun</code>, which changes nothing:</p>
+  <pre>powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\LibbyHostSetup.ps1" -Role laptop -DryRun</pre>
+  <p>Then run the same line without <code>-DryRun</code>. Roles: <code>hub</code> (the Libby server), <code>tv</code>, <code>laptop</code>. Options: <code>-NoSchedule</code>, <code>-Uninstall</code>.</p>
+  <p>On a machine already on Tailscale, one line downloads it and does the dry run:</p>
+  <pre>irm http://libby-toshiba:7000/static/install/LibbyHostSetup.ps1 -OutFile $env:TEMP\LibbyHostSetup.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\LibbyHostSetup.ps1 -Role laptop -DryRun</pre>
+
+  <h2>Mac (untested)</h2>
+  <p><a class="dl" href="/static/install/LibbyHostSetup.sh" download>Download LibbyHostSetup.sh</a></p>
+  <p class="hash">SHA-256: <code>cc9912bb6f51a346290a709a5bafa35daada68bc50ce66ff50f528bdf43bd478</code></p>
+  <pre>bash ~/Downloads/LibbyHostSetup.sh --dry-run</pre>
+
+  <h2>Gemini (optional)</h2>
+  <p>Libby runs locally on its own. To let it ask Gemini when the local model can't do something, store the key yourself on the hub, signed in as its user:</p>
+  <pre>cmdkey /generic:Libby/Gemini /user:gemini /pass</pre>
+  <p>It asks for the key without showing it. The key never goes in a file or in chat.</p>
+</main>
+</body>
+</html>
