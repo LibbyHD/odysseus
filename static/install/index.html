@@ -14,16 +14,16 @@
 
   <h2>Windows</h2>
   <p><a class="dl" href="/static/install/LibbyHostSetup.ps1" download>Download LibbyHostSetup.ps1</a></p>
-  <p class="hash">SHA-256: <code>9f8347d5e7b3ef770bc2b40647f5f602bbd14095ae87e9bb00dea390baab7831</code></p>
+  <p class="hash">SHA-256: <code>2298b79dfb8ec86547660d9d69d9146fd96777a89e0972a7931e26ad8b9f676f</code></p>
   <p>Run it in PowerShell from your Downloads folder. Try it first with <code>-DryRun</code>, which changes nothing:</p>
   <pre>powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\LibbyHostSetup.ps1" -Role laptop -DryRun</pre>
   <p>Then run the same line without <code>-DryRun</code>. Roles: <code>hub</code> (the Libby server), <code>tv</code>, <code>laptop</code>. Options: <code>-NoSchedule</code>, <code>-Uninstall</code>.</p>
   <p>On a machine already on Tailscale, one line downloads it and does the dry run:</p>
   <pre>irm http://libby-toshiba:7000/static/install/LibbyHostSetup.ps1 -OutFile $env:TEMP\LibbyHostSetup.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\LibbyHostSetup.ps1 -Role laptop -DryRun</pre>
 
-  <h2>Mac (untested)</h2>
+  <h2>Mac</h2>
   <p><a class="dl" href="/static/install/LibbyHostSetup.sh" download>Download LibbyHostSetup.sh</a></p>
-  <p class="hash">SHA-256: <code>cc9912bb6f51a346290a709a5bafa35daada68bc50ce66ff50f528bdf43bd478</code></p>
+  <p class="hash">SHA-256: <code>bbb34e83a419fd489bf0de0fa4b262346fbe7bd062f3ac66773498477c4aeb0f</code></p>
   <pre>bash ~/Downloads/LibbyHostSetup.sh --dry-run</pre>
 
   <h2>Gemini (optional)</h2>
