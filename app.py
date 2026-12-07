@@ -833,6 +833,10 @@ app.include_router(setup_session_routes(
 from routes.admin_wipe.admin_wipe_routes import setup_admin_wipe_routes
 app.include_router(setup_admin_wipe_routes(session_manager))
 
+# Natico Staging Gate (human approval before any staged record moves into a lane)
+from routes.natico_staging_routes import setup_natico_staging_routes
+app.include_router(setup_natico_staging_routes())
+
 # Memory
 from routes.memory.memory_routes import setup_memory_routes
 memory_router = setup_memory_routes(memory_manager, session_manager, memory_vector=memory_vector)
