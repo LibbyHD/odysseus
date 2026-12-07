@@ -58,7 +58,12 @@ def setup_natico_staging_routes() -> APIRouter:
         require_authenticated_request(request)
         root = _staging_dir()
         rows = []
-        for path in sorted(root.glob("*.md")):
+        for path in sorted(p for p in root.iterdir() if p.is_file()):
+            if path.suffix.lower() != ".md":
+                # Any file type can be staged (photos, video, audio, PDFs, documents).
+                # It needs a Markdown record with lane and status before it can be approved.
+                rows.append(f"<tr><td>{html.escape(path.name)}</td><td>unassigned</td><td>stored, needs a record</td><td></td></tr>")
+                continue
             try:
                 meta = parse_frontmatter(path.read_text(encoding="utf-8"))
                 lane = route_record(meta)
