@@ -43,3 +43,7 @@ def test_missing_keys_are_refused():
     bad = dict(GOOD)
     del bad["source_uri"]
     assert raises(route_record, bad)
+
+
+def test_libby_lane_is_a_valid_lane():
+    assert route_record({**GOOD, "lane": "USER-000"}) == "USER-000"
