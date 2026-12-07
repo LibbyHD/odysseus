@@ -1,0 +1,12 @@
+{
+  "current": "libby-snapshot-2026-12-06",
+  "versions": [
+    {
+      "id": "libby-snapshot-2026-12-06",
+      "label": "2026-12-06 snapshot (current build)",
+      "ref": "tag libby-snapshot-2026-12-06",
+      "status": "live"
+    }
+  ],
+  "note": "Switching the live Libby version needs Matthew's explicit go. This menu only shows the versions."
+}

@@ -28,6 +28,8 @@
       <a class="pill-btn" href="/libbyhd#witnesses" data-libby-id="home-witness-bench" data-focus>Witness Bench</a>
       <a class="pill-btn" href="/libbyhd#feedback" data-libby-id="home-feedback" data-focus>🚩 Feedback</a>
       <a class="pill-btn" href="/gallery" data-libby-id="home-gallery" data-focus>Photos &amp; Cloud</a>
+      <label class="pill-btn" title="Libby version">Version <select id="libby-version" aria-label="Libby version"></select></label>
+      <span id="libby-version-status" class="clock-date" role="status"></span>
     </div>
 
     <div class="clock" aria-live="off">
@@ -198,5 +200,6 @@
 
   <div id="libby-toast" class="libby-toast" hidden></div>
   <script type="module" src="/static/libby/home.js"></script>
+  <script src="/static/libby/version-menu.js" defer></script>
 </body>
 </html>
